@@ -82,7 +82,7 @@ def test_admin_starts_discord_oauth_and_rejects_invalid_state(admin_client):
     assert client.get("/api/events").status_code == 401
 
 
-def test_discord_user_without_role_is_denied(admin_client):
+def test_discord_user_not_in_allowlist_is_denied(admin_client):
     client, cog = admin_client
     cog.admin_authenticate_discord = lambda code: None
     authorization = client.get("/login/discord")
@@ -94,16 +94,14 @@ def test_discord_user_without_role_is_denied(admin_client):
     )
 
     assert response.status_code == 403
-    assert "keine passende Rolle".encode() in response.data
+    assert "nicht freigeschaltet".encode() in response.data
     assert client.get("/api/events").status_code == 401
 
 
-def test_discord_role_revocation_expires_the_web_session(admin_client):
+def test_allowlist_revocation_expires_the_web_session(admin_client):
     client, cog = admin_client
     login(client)
     cog.admin_user_has_access = lambda user_id: False
-    with client.session_transaction() as session:
-        session["_discord_role_checked_at"] = 0
 
     response = client.get("/api/events")
 
@@ -111,39 +109,16 @@ def test_discord_role_revocation_expires_the_web_session(admin_client):
     assert "keine Berechtigung" in response.get_json()["error"]
 
 
-def test_bot_grants_web_access_only_for_configured_discord_roles(cog):
-    class FakeGuild:
-        def __init__(self):
-            self.id = 9001
-            self.role_ids = [7001]
-
-        async def fetch_member(self, user_id):
-            assert user_id == 42
-            return type("Member", (), {
-                "roles": [type("Role", (), {"id": role_id})() for role_id in self.role_ids]
-            })()
-
-    class FakeBot:
-        def __init__(self, guild):
-            self.guild = guild
-
-        def get_guild(self, guild_id):
-            assert guild_id == 9001
-            return self.guild
-
-    guild = FakeGuild()
-    cog.bot = FakeBot(guild)
-    cog.admin_web_guild_id = 9001
-    cog.admin_web_role_ids = frozenset({7001, 7002})
+def test_bot_grants_web_access_only_to_owner_and_allowlisted_user_ids(cog):
+    cog.admin_web_user_ids = frozenset({43, 44})
 
     assert asyncio.run(cog.admin_user_has_access("42")) is True
-    guild.role_ids = [9001]
-    assert asyncio.run(cog.admin_user_has_access("42")) is False
-    guild.role_ids = [8001]
-    assert asyncio.run(cog.admin_user_has_access("42")) is False
+    assert asyncio.run(cog.admin_user_has_access("43")) is True
+    assert asyncio.run(cog.admin_user_has_access("45")) is False
+    assert asyncio.run(cog.admin_user_has_access("invalid")) is False
 
 
-def test_discord_oauth_exchanges_code_and_checks_the_member_role(cog, boss_module, monkeypatch):
+def test_discord_oauth_exchanges_code_and_checks_the_user_allowlist(cog, boss_module, monkeypatch):
     requests = []
 
     class FakeResponse:
@@ -178,25 +153,10 @@ def test_discord_oauth_exchanges_code_and_checks_the_member_role(cog, boss_modul
             requests.append((url, headers))
             return FakeResponse(200, {"id": "42", "username": "timer-user"})
 
-    class FakeGuild:
-        id = 9001
-
-        async def fetch_member(self, user_id):
-            assert user_id == 42
-            role = type("Role", (), {"id": 7001})()
-            return type("Member", (), {"roles": [role]})()
-
-    class FakeBot:
-        def get_guild(self, guild_id):
-            assert guild_id == 9001
-            return FakeGuild()
-
     cog.admin_web_client_id = "client-id"
     cog.admin_web_client_secret = "client-secret"
     cog.admin_web_redirect_uri = "https://timer.example.com/oauth/callback"
-    cog.admin_web_guild_id = 9001
-    cog.admin_web_role_ids = frozenset({7001})
-    cog.bot = FakeBot()
+    cog.admin_web_user_ids = frozenset({43})
     monkeypatch.setattr(boss_module.aiohttp, "ClientSession", FakeHttp)
 
     user = asyncio.run(cog.admin_authenticate_discord("authorization-code"))
@@ -218,6 +178,7 @@ def test_admin_api_requires_login_and_csrf(admin_client):
     assert client.get("/api/timezones").status_code == 401
     assert client.get("/api/channels").status_code == 401
     assert client.get("/api/settings").status_code == 401
+    assert client.get("/api/access-users").status_code == 401
     assert client.get("/api/backup").status_code == 401
     assert client.post("/api/backup").status_code == 401
     token = login(client)
@@ -226,6 +187,43 @@ def test_admin_api_requires_login_and_csrf(admin_client):
     response = client.post("/api/settings", json={"boss_command_channel_id": "123"})
     assert response.status_code == 400
     assert not cog.static_events
+
+
+def test_only_primary_admin_can_manage_website_access_ids(admin_client):
+    client, cog = admin_client
+    token = login(client)
+    cog.admin_get_web_user_ids = lambda: ["43"]
+    saved_user_ids = []
+    cog.admin_update_web_user_ids = lambda user_ids: saved_user_ids.extend(user_ids) or user_ids
+
+    assert b'id="access-user-form"' in client.get("/").data
+    assert client.get("/api/access-users").get_json() == {"user_ids": ["43"]}
+
+    assert client.put(
+        "/api/access-users",
+        json={"user_ids": ["43", "44"]},
+    ).status_code == 400
+    assert saved_user_ids == []
+
+    response = client.put(
+        "/api/access-users",
+        headers={"X-CSRF-Token": token},
+        json={"user_ids": ["43", "44"]},
+    )
+    assert response.status_code == 200
+    assert response.get_json() == {"user_ids": ["43", "44"]}
+    assert saved_user_ids == ["43", "44"]
+
+    with client.session_transaction() as session:
+        session["discord_user"] = {"id": "43", "name": "Allowed user"}
+
+    assert b'id="access-user-form"' not in client.get("/").data
+    assert client.get("/api/access-users").status_code == 403
+    assert client.put(
+        "/api/access-users",
+        headers={"X-CSRF-Token": token},
+        json={"user_ids": ["45"]},
+    ).status_code == 403
 
 
 def test_admin_settings_api_returns_options_and_saves_with_csrf(admin_client):
@@ -479,7 +477,7 @@ def test_admin_backup_download_and_restore_includes_events_settings_and_images(a
     image_path = image_file(cog)
     cog.boss_command_channel_id = 222
     cog.allowed_boss_manager_role_ids = frozenset({333})
-    cog.admin_web_role_ids = frozenset({444})
+    cog.admin_web_user_ids = frozenset({444})
     cog.bot_language = "ru"
     cog.static_events = {
         "backup-event": {
@@ -513,14 +511,14 @@ def test_admin_backup_download_and_restore_includes_events_settings_and_images(a
     assert manifest["bot_settings"]["boss_command_channel_id"] == 222
     assert manifest["bot_settings"]["allowed_boss_manager_role_ids"] == [333]
     assert manifest["bot_settings"]["bot_language"] == "ru"
-    assert "admin_web_role_ids" not in manifest["bot_settings"]
+    assert "admin_web_user_ids" not in manifest["bot_settings"]
     assert manifest["events"][0]["image_asset"] == "images/image-0001.png"
     assert manifest["events"][0]["image_name"] == image_path.name
     assert "image" not in manifest["events"][0]
 
     cog.static_events = {}
     cog.boss_timers = {1_800_000_001: {"name": "Manual timer"}}
-    cog.admin_web_role_ids = frozenset({555})
+    cog.admin_web_user_ids = frozenset({555})
     response = client.post(
         "/api/backup",
         headers={"X-CSRF-Token": token},
@@ -538,7 +536,7 @@ def test_admin_backup_download_and_restore_includes_events_settings_and_images(a
     assert Path(restored["image"]).name == f"{image_path.stem} (2){image_path.suffix}"
     assert cog.boss_command_channel_id == 222
     assert cog.allowed_boss_manager_role_ids == frozenset({333})
-    assert cog.admin_web_role_ids == frozenset({555})
+    assert cog.admin_web_user_ids == frozenset({555})
     assert cog.bot_language == "ru"
     assert cog.boss_timers[1_800_000_001]["name"] == "Manual timer"
     assert 1000 not in cog.boss_timers

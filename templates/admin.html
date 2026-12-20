@@ -105,6 +105,22 @@
           <button id="save-bot-settings" class="button primary" type="submit" data-i18n="settings.save">Einstellungen speichern</button>
         </div>
       </form>
+      {% if is_primary_admin %}
+      <section class="access-user-settings" aria-labelledby="access-users-title">
+        <div>
+          <h3 id="access-users-title" data-i18n="accessUsers.title">Website-Zugriff</h3>
+          <p class="muted" data-i18n="accessUsers.description">Füge Discord-Benutzer-IDs hinzu, die Zugriff auf die Admin-Website erhalten sollen. Der Hauptadmin ist separat in der Serverkonfiguration festgelegt.</p>
+        </div>
+        <form id="access-user-form" class="access-user-form">
+          <label class="field" for="access-user-id">
+            <span data-i18n="accessUsers.userId">Discord-Benutzer-ID</span>
+            <input id="access-user-id" name="user_id" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="20" autocomplete="off" required>
+          </label>
+          <button class="button quiet" type="submit" data-i18n="accessUsers.add">Zugriff hinzufügen</button>
+        </form>
+        <div id="access-user-list" class="access-user-list" aria-live="polite"></div>
+      </section>
+      {% endif %}
       <section class="backup-settings" aria-labelledby="backup-settings-title">
         <div>
           <h3 id="backup-settings-title" data-i18n="backup.heading">Backup</h3>

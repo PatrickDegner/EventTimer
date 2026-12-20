@@ -475,15 +475,15 @@ def test_save_timers_is_a_noop_without_a_configured_file(boss_module):
     instance._save_timers()  # must not raise
 
 
-def test_bot_settings_load_saved_values_and_web_admin_fallback(cog):
+def test_bot_settings_loads_saved_web_user_ids_and_ignores_legacy_role_access(cog):
     cog.boss_command_channel_id = 100
     cog.allowed_boss_manager_role_ids = frozenset({200})
-    cog.admin_web_role_ids = frozenset({200})
     cog.bot_settings_file.write_text(
         json.dumps({
             "boss_command_channel_id": 300,
             "allowed_boss_manager_role_ids": [400, 500],
             "admin_web_role_ids": [600],
+            "admin_web_user_ids": [42, 600],
             "bot_language": "ru",
         }),
         encoding="utf-8",
@@ -493,7 +493,7 @@ def test_bot_settings_load_saved_values_and_web_admin_fallback(cog):
 
     assert cog.boss_command_channel_id == 300
     assert cog.allowed_boss_manager_role_ids == frozenset({400, 500})
-    assert cog.admin_web_role_ids == frozenset({600})
+    assert cog.admin_web_user_ids == frozenset({600})
     assert cog.bot_language == "ru"
 
 
@@ -522,7 +522,7 @@ def test_admin_update_bot_settings_persists_and_applies_valid_choices(cog):
     cog.admin_list_text_channels = list_channels
     cog.boss_command_channel_id = 200
     cog.allowed_boss_manager_role_ids = frozenset({500})
-    cog.admin_web_role_ids = frozenset({600})
+    cog.admin_web_user_ids = frozenset({700})
     cog.update_message_id = 700
     cog.upcoming_message_id = 800
 
@@ -540,14 +540,14 @@ def test_admin_update_bot_settings_persists_and_applies_valid_choices(cog):
     assert cog.boss_command_channel_id == 300
     assert cog.allowed_boss_manager_role_ids == frozenset({400})
     assert cog.bot_language == "ru"
-    assert cog.admin_web_role_ids == frozenset({600})
+    assert cog.admin_web_user_ids == frozenset({700})
     assert cog.update_message_id is None
     assert cog.upcoming_message_id is None
     saved = json.loads(cog.bot_settings_file.read_text(encoding="utf-8"))
     assert saved == {
         "boss_command_channel_id": 300,
         "allowed_boss_manager_role_ids": [400],
-        "admin_web_role_ids": [600],
+        "admin_web_user_ids": [700],
         "bot_language": "ru",
     }
 
@@ -560,6 +560,26 @@ def test_admin_update_bot_settings_rejects_unsupported_language(cog):
             "bot_language": "fr",
         }))
 
+    assert not cog.bot_settings_file.exists()
+
+
+def test_admin_update_web_user_ids_persists_deduplicated_allowlist(cog):
+    cog.admin_web_user_ids = frozenset({43})
+
+    updated = cog.admin_update_web_user_ids(["44", "44", "45"])
+
+    assert updated == ["44", "45"]
+    assert cog.admin_web_user_ids == frozenset({44, 45})
+    saved = json.loads(cog.bot_settings_file.read_text(encoding="utf-8"))
+    assert saved["admin_web_user_ids"] == [44, 45]
+
+
+@pytest.mark.parametrize("user_ids", [["not-an-id"], [0], [42], "43"])
+def test_admin_update_web_user_ids_rejects_invalid_or_owner_ids(cog, user_ids):
+    with pytest.raises(ValueError):
+        cog.admin_update_web_user_ids(user_ids)
+
+    assert cog.admin_web_user_ids == frozenset()
     assert not cog.bot_settings_file.exists()
 
 

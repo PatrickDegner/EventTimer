@@ -178,13 +178,16 @@ class BossTimers(commands.Cog):
         self.boss_command_channel_id = BOSS_COMMAND_CHANNEL_ID
         self.allowed_boss_manager_role_ids = ALLOWED_BOSS_MANAGER_ROLE_IDS
         self.bot_language = DEFAULT_BOT_LANGUAGE
-        configured_web_roles = os.getenv('ADMIN_WEB_ROLE_IDS')
-        self._admin_web_roles_explicit = configured_web_roles is not None
-        self.admin_web_role_ids = (
-            parse_role_ids(configured_web_roles)
-            if self._admin_web_roles_explicit
-            else ALLOWED_BOSS_MANAGER_ROLE_IDS
-        )
+        owner_id_text = os.getenv('ADMIN_WEB_OWNER_ID', '').strip()
+        try:
+            self.admin_web_owner_id = (
+                self._parse_settings_id(owner_id_text, 'ADMIN_WEB_OWNER_ID')
+                if owner_id_text
+                else None
+            )
+        except ValueError as exc:
+            raise ValueError("ADMIN_WEB_OWNER_ID must be a positive numeric Discord user ID.") from exc
+        self.admin_web_user_ids = frozenset()
         self._load_bot_settings()
         self.static_image_dir.mkdir(parents=True, exist_ok=True)
         self.static_events = {}
@@ -230,7 +233,7 @@ class BossTimers(commands.Cog):
                 and self.admin_web_client_secret
                 and self.admin_web_redirect_uri
                 and self.admin_web_guild_id
-                and self.admin_web_role_ids
+                and self.admin_web_owner_id
             )
             else None
         )
@@ -259,6 +262,20 @@ class BossTimers(commands.Cog):
             cls._parse_settings_id(value, setting_name)
             for value in values
         )
+
+    @classmethod
+    def _parse_settings_user_ids(cls, values, setting_name: str) -> frozenset[int]:
+        if not isinstance(values, list):
+            raise ValueError("Die Nutzerliste muss gültige Discord-Benutzer-IDs enthalten.")
+        try:
+            return frozenset(
+                cls._parse_settings_id(value, setting_name)
+                for value in values
+            )
+        except ValueError as exc:
+            raise ValueError(
+                "Die Nutzerliste muss gültige Discord-Benutzer-IDs enthalten."
+            ) from exc
 
     def _load_bot_settings(self):
         self.bot_language = getattr(self, 'bot_language', DEFAULT_BOT_LANGUAGE)
@@ -290,23 +307,27 @@ class BossTimers(commands.Cog):
                 settings['allowed_boss_manager_role_ids'],
                 'allowed_boss_manager_role_ids',
             )
-        if not self._admin_web_roles_explicit and 'admin_web_role_ids' in settings:
-            self.admin_web_role_ids = self._parse_settings_role_ids(
-                settings['admin_web_role_ids'],
-                'admin_web_role_ids',
+        if 'admin_web_user_ids' in settings:
+            user_ids = self._parse_settings_user_ids(
+                settings['admin_web_user_ids'],
+                'admin_web_user_ids',
             )
+            self.admin_web_user_ids = user_ids - {self.admin_web_owner_id}
 
     def _write_bot_settings(
         self,
         channel_id: int,
         role_ids: frozenset[int],
         bot_language: str | None = None,
+        admin_web_user_ids: frozenset[int] | None = None,
     ):
         self.bot_settings_file.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             'boss_command_channel_id': channel_id,
             'allowed_boss_manager_role_ids': sorted(role_ids),
-            'admin_web_role_ids': sorted(self.admin_web_role_ids),
+            'admin_web_user_ids': sorted(
+                self.admin_web_user_ids if admin_web_user_ids is None else admin_web_user_ids
+            ),
             'bot_language': bot_language or getattr(self, 'bot_language', DEFAULT_BOT_LANGUAGE),
         }
         temporary_path = None
@@ -738,7 +759,7 @@ class BossTimers(commands.Cog):
         else:
             print(
                 "Boss admin website disabled; configure Discord OAuth client credentials, "
-                "ADMIN_WEB_GUILD_ID, and ADMIN_WEB_ROLE_IDS."
+                "ADMIN_WEB_GUILD_ID, and ADMIN_WEB_OWNER_ID."
             )
 
     async def _admin_get_guild(self) -> discord.Guild:
@@ -756,24 +777,13 @@ class BossTimers(commands.Cog):
         return guild
 
     async def admin_user_has_access(self, user_id: str) -> bool:
-        if not self.admin_web_guild_id or not self.admin_web_role_ids:
+        if not isinstance(user_id, str) or not user_id.isdigit():
             return False
 
-        guild = await self._admin_get_guild()
-
-        try:
-            member = await guild.fetch_member(int(user_id))
-        except discord.NotFound:
-            return False
-        except (discord.Forbidden, discord.HTTPException) as exc:
-            raise DiscordOAuthError(
-                "The bot could not verify the Discord member's server roles."
-            ) from exc
-
-        # Discord uses the guild ID for @everyone; that role must never grant admin access.
-        return any(
-            role.id != guild.id and role.id in self.admin_web_role_ids
-            for role in member.roles
+        discord_user_id = int(user_id)
+        return (
+            discord_user_id == self.admin_web_owner_id
+            or discord_user_id in self.admin_web_user_ids
         )
 
     async def admin_list_roles(self) -> list[dict[str, str]]:
@@ -852,6 +862,26 @@ class BossTimers(commands.Cog):
             ),
             'bot_language': getattr(self, 'bot_language', DEFAULT_BOT_LANGUAGE),
         }
+
+    def admin_get_web_user_ids(self) -> list[str]:
+        return sorted(str(user_id) for user_id in self.admin_web_user_ids)
+
+    def admin_update_web_user_ids(self, user_ids) -> list[str]:
+        parsed_user_ids = self._parse_settings_user_ids(
+            user_ids,
+            'admin_web_user_ids',
+        )
+        if self.admin_web_owner_id in parsed_user_ids:
+            raise ValueError("Die Hauptadmin-ID ist festgelegt und kann hier nicht hinzugefügt werden.")
+
+        self._write_bot_settings(
+            self.boss_command_channel_id,
+            self.allowed_boss_manager_role_ids,
+            getattr(self, 'bot_language', DEFAULT_BOT_LANGUAGE),
+            admin_web_user_ids=parsed_user_ids,
+        )
+        self.admin_web_user_ids = parsed_user_ids
+        return self.admin_get_web_user_ids()
 
     async def admin_update_bot_settings(self, settings) -> dict:
         if not isinstance(settings, dict):

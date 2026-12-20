@@ -8,6 +8,9 @@ const botSettingsDialog = document.getElementById("bot-settings-dialog");
 const botCommandChannel = document.getElementById("bot-command-channel");
 const botOutputLanguage = document.getElementById("bot-output-language");
 const managerRoleList = document.getElementById("manager-roles");
+const accessUserForm = document.getElementById("access-user-form");
+const accessUserIdInput = document.getElementById("access-user-id");
+const accessUserList = document.getElementById("access-user-list");
 const imageDialog = document.getElementById("image-dialog");
 const fullEventImage = document.getElementById("full-event-image");
 const notice = document.getElementById("notice");
@@ -27,6 +30,7 @@ let roles = [];
 let timezones = [];
 let channels = [];
 let botSettings = null;
+let accessUserIds = [];
 let pastedImage = null;
 
 async function api(url, options = {}) {
@@ -208,6 +212,15 @@ async function loadEvents() {
     } catch (error) {
       showNotice(error.message, true);
     }
+    if (accessUserList) {
+      try {
+        const accessUsers = await api("/api/access-users");
+        accessUserIds = accessUsers.user_ids;
+        renderAccessUsers();
+      } catch (error) {
+        showNotice(error.message, true);
+      }
+    }
     renderImageOptions();
     renderMentionOptions(mentionValueInput.value);
     setMentionValue(mentionValueInput.value);
@@ -275,6 +288,44 @@ function renderBotSettings() {
     checkbox.checked = selectedRoleIds.has(role.id);
     label.append(checkbox, makeElement("span", "", role.name));
     managerRoleList.append(label);
+  }
+}
+
+function renderAccessUsers() {
+  if (!accessUserList) return;
+  accessUserList.replaceChildren();
+  if (!accessUserIds.length) {
+    accessUserList.append(makeElement("div", "access-user-empty", i18n.t("accessUsers.empty")));
+    return;
+  }
+
+  for (const userId of accessUserIds) {
+    const row = makeElement("div", "access-user-item");
+    const label = makeElement("span", "", userId);
+    const removeButton = makeElement("button", "button quiet", i18n.t("accessUsers.remove"));
+    removeButton.type = "button";
+    removeButton.addEventListener("click", async () => {
+      await saveAccessUserIds(accessUserIds.filter((id) => id !== userId));
+    });
+    row.append(label, removeButton);
+    accessUserList.append(row);
+  }
+}
+
+async function saveAccessUserIds(userIds) {
+  try {
+    const result = await api("/api/access-users", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user_ids: userIds })
+    });
+    accessUserIds = result.user_ids;
+    renderAccessUsers();
+    showNotice(i18n.t("accessUsers.saved"));
+    return true;
+  } catch (error) {
+    showNotice(error.message, true);
+    return false;
   }
 }
 
@@ -537,6 +588,17 @@ botSettingsForm.addEventListener("submit", async (event) => {
     button.disabled = false;
   }
 });
+
+if (accessUserForm) {
+  accessUserForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const userId = accessUserIdInput.value.trim();
+    if (!userId || accessUserIds.includes(userId)) return;
+    if (await saveAccessUserIds([...accessUserIds, userId])) {
+      accessUserIdInput.value = "";
+    }
+  });
+}
 
 eventForm.addEventListener("submit", async (e) => {
   e.preventDefault();

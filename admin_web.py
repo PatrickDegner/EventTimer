@@ -4,7 +4,6 @@ import inspect
 import io
 import secrets
 import threading
-import time
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import timedelta
 from functools import wraps
@@ -91,15 +90,9 @@ def create_admin_app(
         user = session.get("discord_user")
         if not isinstance(user, dict) or not user.get("id"):
             return False
-        last_check = session.get("_discord_role_checked_at", 0)
-        if time.time() - last_check < 60:
-            return True
-        if not controller.dispatch(
+        return controller.dispatch(
             controller.cog.admin_user_has_access, str(user["id"])
-        ):
-            return False
-        session["_discord_role_checked_at"] = time.time()
-        return True
+        )
 
     def login_required(json_response: bool = False):
         def decorate(view):
@@ -127,6 +120,29 @@ def create_admin_app(
 
         return decorate
 
+    def is_primary_admin() -> bool:
+        user = session.get("discord_user")
+        owner_id = getattr(controller.cog, "admin_web_owner_id", None)
+        return (
+            isinstance(user, dict)
+            and owner_id is not None
+            and str(user.get("id")) == str(owner_id)
+        )
+
+    def primary_admin_required():
+        def decorate(view):
+            @wraps(view)
+            def wrapped(*args, **kwargs):
+                if not is_primary_admin():
+                    return jsonify(
+                        error="Nur der Hauptadmin darf Website-Zugriffe verwalten."
+                    ), 403
+                return view(*args, **kwargs)
+
+            return wrapped
+
+        return decorate
+
     def require_csrf():
         if not csrf_is_valid():
             return jsonify(error="Das Formular ist abgelaufen. Lade die Seite neu und versuche es erneut."), 400
@@ -134,7 +150,7 @@ def create_admin_app(
 
     def render_login(error: str | None = None, status: int = 200):
         if error is None and request.args.get("denied"):
-            error = "Dein Discord-Konto hat keine passende Rolle auf dem konfigurierten Server."
+            error = "Dein Discord-Konto ist für diese Website nicht freigeschaltet."
         return render_template(
             "login.html",
             login_url=url_for("discord_login"),
@@ -195,7 +211,7 @@ def create_admin_app(
             return handle_oauth_error(exc)
         if not user:
             return render_login(
-                "Dein Discord-Konto hat keine passende Rolle auf dem konfigurierten Server.",
+                "Dein Discord-Konto ist für diese Website nicht freigeschaltet.",
                 403,
             )
 
@@ -204,7 +220,6 @@ def create_admin_app(
             "id": str(user["id"]),
             "name": str(user["name"]),
         }
-        session["_discord_role_checked_at"] = time.time()
         session.permanent = True
         csrf_token()
         return redirect(url_for("index"))
@@ -226,6 +241,7 @@ def create_admin_app(
             "admin.html",
             csrf_token=csrf_token(),
             user_name=user["name"],
+            is_primary_admin=is_primary_admin(),
         )
 
     @app.get("/api/events")
@@ -261,6 +277,30 @@ def create_admin_app(
     @login_required(json_response=True)
     def get_bot_settings():
         return jsonify(controller.dispatch(controller.cog.admin_get_bot_settings))
+
+    @app.get("/api/access-users")
+    @login_required(json_response=True)
+    @primary_admin_required()
+    def get_access_users():
+        return jsonify({"user_ids": controller.dispatch(
+            controller.cog.admin_get_web_user_ids,
+        )})
+
+    @app.put("/api/access-users")
+    @login_required(json_response=True)
+    @primary_admin_required()
+    def update_access_users():
+        invalid = require_csrf()
+        if invalid:
+            return invalid
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify(error="Die Nutzerliste hat ein ungültiges Format."), 400
+        user_ids = controller.dispatch(
+            controller.cog.admin_update_web_user_ids,
+            payload.get("user_ids"),
+        )
+        return jsonify({"user_ids": user_ids})
 
     @app.post("/api/settings")
     @login_required(json_response=True)

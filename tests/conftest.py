@@ -23,8 +23,8 @@ def cog(tmp_path):
     instance.boss_timers = {}
     instance.boss_command_channel_id = 0
     instance.allowed_boss_manager_role_ids = frozenset()
-    instance.admin_web_role_ids = frozenset()
-    instance._admin_web_roles_explicit = False
+    instance.admin_web_owner_id = 42
+    instance.admin_web_user_ids = frozenset()
     instance.static_events = {}
     instance.update_message_id = None
     instance.upcoming_message_id = None

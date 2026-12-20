@@ -134,6 +134,15 @@ h3 { margin-bottom: 5px; font-size: 16px; }
 .backup-settings p { max-width: 430px; font-size: 12px; line-height: 1.5; }
 .backup-controls { display: flex; flex-wrap: wrap; gap: 8px; }
 
+.access-user-settings { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); }
+.access-user-settings h3 { margin-bottom: 5px; }
+.access-user-settings > .muted, .access-user-settings > div > .muted { max-width: 560px; font-size: 12px; line-height: 1.5; }
+.access-user-form { display: flex; align-items: flex-end; gap: 10px; margin-top: 14px; }
+.access-user-form .field { flex: 1; }
+.access-user-list { display: grid; gap: 7px; margin-top: 12px; }
+.access-user-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); font-size: 12px; }
+.access-user-empty { color: var(--muted); font-size: 12px; }
+
 .empty-state { padding: 55px 20px; text-align: center; background: rgba(21, 27, 38, .55); border: 1px dashed #354157; border-radius: 14px; }
 .empty-state p { margin-bottom: 18px; color: var(--muted); }
 .empty-icon { width: 42px; height: 42px; display: grid; place-items: center; margin: 0 auto 13px; border-radius: 13px; color: #d4b8ff; background: rgba(189, 140, 255, .1); font-size: 24px; }
@@ -221,6 +230,7 @@ h3 { margin-bottom: 5px; font-size: 16px; }
   .summary-card:last-child { grid-column: 1 / -1; min-height: 68px; }
   .event-grid { grid-template-columns: 1fr; }
   .backup-settings { align-items: flex-start; flex-direction: column; }
+  .access-user-form { align-items: stretch; flex-direction: column; }
   .event-card { grid-template-columns: 190px minmax(0, 1fr); }
   .event-image-button { width: 190px; }
 }
