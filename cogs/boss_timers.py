@@ -490,7 +490,14 @@ class BossTimers(commands.Cog):
         if not matches:
             raise LookupError(f"No recurring static timer found for '{boss_name}'.")
 
-        skipped_timestamp, skipped_timer, static_event = min(matches, key=lambda item: item[0])
+        return self._apply_static_skip(*min(matches, key=lambda item: item[0]))
+
+    def _apply_static_skip(
+        self,
+        skipped_timestamp: int,
+        skipped_timer: dict,
+        static_event: dict,
+    ) -> tuple[int, int, dict]:
         previous_skip_until = static_event.get('skip_until')
         static_event['skip_until'] = skipped_timestamp
         del self.boss_timers[skipped_timestamp]
@@ -2052,6 +2059,41 @@ class BossTimers(commands.Cog):
             old_image,
             is_upload=old_event.get('is_reused_image') is False,
         )
+
+    def admin_skip_event(self, event_id: str) -> dict:
+        event = self.static_events.get(event_id)
+        if event is None:
+            raise KeyError("Dieses Event existiert nicht mehr. Aktualisiere die Seite und versuche es erneut.")
+        if event.get('is_one_time'):
+            raise ValueError("Einmalige Events können nicht übersprungen werden.")
+
+        matches = [
+            (timestamp, timer)
+            for timestamp, timer in self.boss_timers.items()
+            if timer.get('static_id') == event_id
+        ]
+        if not matches:
+            raise ValueError("Für dieses Event gibt es keinen kommenden Termin zum Überspringen.")
+
+        skipped_timestamp, timer = min(matches, key=lambda item: item[0])
+        try:
+            skipped_timestamp, next_timestamp, skipped_event = self._apply_static_skip(
+                skipped_timestamp,
+                timer,
+                event,
+            )
+        except RuntimeError as exc:
+            raise ValueError("Der nächste Termin konnte nicht geplant werden.") from exc
+
+        updated_event = next(
+            item for item in self.admin_list_events()
+            if item['id'] == skipped_event['id']
+        )
+        return {
+            'event': updated_event,
+            'skipped_timestamp': skipped_timestamp,
+            'next_timestamp': next_timestamp,
+        }
 
     def _load_timers(self):
         """Restores saved non-static timers across restarts."""

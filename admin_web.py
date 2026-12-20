@@ -343,6 +343,14 @@ def create_admin_app(
         controller.dispatch(controller.cog.admin_delete_event, event_id)
         return jsonify(ok=True)
 
+    @app.post("/api/events/<event_id>/skip")
+    @login_required(json_response=True)
+    def skip_event(event_id):
+        invalid = require_csrf()
+        if invalid:
+            return invalid
+        return jsonify(controller.dispatch(controller.cog.admin_skip_event, event_id))
+
     @app.get("/api/backup")
     @login_required(json_response=True)
     def download_backup():

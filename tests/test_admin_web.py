@@ -391,6 +391,79 @@ def test_admin_creates_and_updates_event_and_live_timer(admin_client):
     assert cog.boss_timers[updated["next_timestamp"]]["name"] == "Updated Raid"
 
 
+def test_admin_skips_next_occurrence_of_selected_recurring_event(admin_client, monkeypatch):
+    client, cog = admin_client
+    token = login(client)
+    event_id = "recurring-event"
+    cog.static_events[event_id] = {
+        "id": event_id,
+        "name": "Daily Raid",
+        "schedule": "daily",
+        "time": "20:00",
+        "timezone": "UTC",
+        "image": str(image_file(cog)),
+    }
+    other_event_id = "other-recurring-event"
+    cog.static_events[other_event_id] = {
+        "id": other_event_id,
+        "name": "Daily Raid",
+        "schedule": "daily",
+        "time": "20:00",
+        "timezone": "UTC",
+        "image": cog.static_events[event_id]["image"],
+    }
+    cog.boss_timers = {
+        500: {"name": "Daily Raid", "static_id": other_event_id},
+        1000: {"name": "Daily Raid", "static_id": event_id},
+    }
+    monkeypatch.setattr(cog, "_get_next_occurrence", lambda _event, after=None: 2000)
+
+    missing_csrf = client.post(f"/api/events/{event_id}/skip")
+    assert missing_csrf.status_code == 400
+    assert 1000 in cog.boss_timers
+
+    response = client.post(
+        f"/api/events/{event_id}/skip",
+        headers={"X-CSRF-Token": token},
+    )
+
+    assert response.status_code == 200, response.get_json()
+    result = response.get_json()
+    assert result["skipped_timestamp"] == 1000
+    assert result["next_timestamp"] == 2000
+    assert result["event"]["id"] == event_id
+    assert result["event"]["next_timestamp"] == 2000
+    assert 1000 not in cog.boss_timers
+    assert cog.boss_timers[2000]["static_id"] == event_id
+    assert cog.boss_timers[500]["static_id"] == other_event_id
+    saved_events = json.loads(cog.static_events_file.read_text(encoding="utf-8"))
+    assert saved_events[0]["skip_until"] == 1000
+
+
+def test_admin_does_not_skip_one_time_events(admin_client):
+    client, cog = admin_client
+    token = login(client)
+    event_id = "one-time-event"
+    cog.static_events[event_id] = {
+        "id": event_id,
+        "name": "Launch",
+        "is_one_time": True,
+    }
+    cog.boss_timers = {
+        1000: {"name": "Launch", "static_id": event_id},
+    }
+
+    response = client.post(
+        f"/api/events/{event_id}/skip",
+        headers={"X-CSRF-Token": token},
+    )
+
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "Einmalige Events können nicht übersprungen werden."
+    assert event_id in cog.static_events
+    assert 1000 in cog.boss_timers
+
+
 def test_admin_rejects_invalid_schedule_without_changing_event(admin_client):
     client, cog = admin_client
     token = login(client)
