@@ -206,6 +206,8 @@ Install the requirements as described above, then run the test suite:
 python -m pytest -q
 ```
 
+GitHub Actions runs this test suite for pull requests targeting `main` and pushes to `main`, across Python 3.10 through 3.14.
+
 Useful project locations:
 
 ```text
