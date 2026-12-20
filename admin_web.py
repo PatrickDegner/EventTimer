@@ -282,8 +282,8 @@ def create_admin_app(
     @login_required(json_response=True)
     @primary_admin_required()
     def get_access_users():
-        return jsonify({"user_ids": controller.dispatch(
-            controller.cog.admin_get_web_user_ids,
+        return jsonify({"users": controller.dispatch(
+            controller.cog.admin_get_web_users,
         )})
 
     @app.put("/api/access-users")
@@ -295,12 +295,14 @@ def create_admin_app(
             return invalid
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
-            return jsonify(error="Die Nutzerliste hat ein ungültiges Format."), 400
-        user_ids = controller.dispatch(
-            controller.cog.admin_update_web_user_ids,
-            payload.get("user_ids"),
+            return jsonify(
+                error="Die Nutzerliste muss gültige Discord-Benutzer-IDs enthalten."
+            ), 400
+        users = controller.dispatch(
+            controller.cog.admin_update_web_users,
+            payload.get("users"),
         )
-        return jsonify({"user_ids": user_ids})
+        return jsonify({"users": users})
 
     @app.post("/api/settings")
     @login_required(json_response=True)

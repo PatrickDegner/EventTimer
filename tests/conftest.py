@@ -25,6 +25,7 @@ def cog(tmp_path):
     instance.allowed_boss_manager_role_ids = frozenset()
     instance.admin_web_owner_id = 42
     instance.admin_web_user_ids = frozenset()
+    instance.admin_web_user_names = {}
     instance.static_events = {}
     instance.update_message_id = None
     instance.upcoming_message_id = None

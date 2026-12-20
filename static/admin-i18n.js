@@ -56,7 +56,10 @@
       "accessUsers.title": "Website-Zugriff",
       "accessUsers.description": "Füge Discord-Benutzer-IDs hinzu, die Zugriff auf die Admin-Website erhalten sollen. Der Hauptadmin ist separat in der Serverkonfiguration festgelegt.",
       "accessUsers.userId": "Discord-Benutzer-ID",
+      "accessUsers.label": "Bezeichnung (optional)",
+      "accessUsers.labelHelp": "Leer lassen, um den Discord-Anzeigenamen abzurufen.",
       "accessUsers.add": "Zugriff hinzufügen",
+      "accessUsers.saveLabel": "Bezeichnung speichern",
       "accessUsers.remove": "Entfernen",
       "accessUsers.empty": "Noch keine weiteren Nutzer freigeschaltet.",
       "accessUsers.saved": "Website-Zugriffe wurden gespeichert.",
@@ -171,7 +174,10 @@
       "server.discordChannelsUnavailable": "Discord-Serverinformationen konnten nicht geladen werden.",
       "server.primaryAdminOnly": "Nur der Hauptadmin darf Website-Zugriffe verwalten.",
       "server.invalidUserIds": "Die Nutzerliste muss gültige Discord-Benutzer-IDs enthalten.",
-      "server.ownerIdManagedInEnv": "Die Hauptadmin-ID ist festgelegt und kann hier nicht hinzugefügt werden."
+      "server.ownerIdManagedInEnv": "Die Hauptadmin-ID ist festgelegt und kann hier nicht hinzugefügt werden.",
+      "server.duplicateUserId": "Die Nutzerliste enthält eine Discord-Benutzer-ID mehrfach.",
+      "server.userNameLength": "Die Bezeichnung darf höchstens 80 Zeichen lang sein.",
+      "server.userLookupFailed": "Discord-Benutzer konnte nicht automatisch geladen werden. Gib eine manuelle Bezeichnung ein."
     },
     en: {
       "document.adminTitle": "Boss Admin",
@@ -229,7 +235,10 @@
       "accessUsers.title": "Website access",
       "accessUsers.description": "Add Discord user IDs that may access the admin website. The primary admin is configured separately on the server.",
       "accessUsers.userId": "Discord user ID",
+      "accessUsers.label": "Label (optional)",
+      "accessUsers.labelHelp": "Leave blank to fetch the Discord display name.",
       "accessUsers.add": "Grant access",
+      "accessUsers.saveLabel": "Save label",
       "accessUsers.remove": "Remove",
       "accessUsers.empty": "No additional users are allowed yet.",
       "accessUsers.saved": "Website access has been saved.",
@@ -344,7 +353,10 @@
       "server.discordChannelsUnavailable": "Discord server information could not be loaded.",
       "server.primaryAdminOnly": "Only the primary admin can manage website access.",
       "server.invalidUserIds": "The user list must contain valid Discord user IDs.",
-      "server.ownerIdManagedInEnv": "The primary admin ID is configured on the server and cannot be added here."
+      "server.ownerIdManagedInEnv": "The primary admin ID is configured on the server and cannot be added here.",
+      "server.duplicateUserId": "The user list contains the same Discord user ID more than once.",
+      "server.userNameLength": "The label must be no longer than 80 characters.",
+      "server.userLookupFailed": "Could not fetch the Discord user automatically. Enter a manual label."
     },
     ru: {
       "document.adminTitle": "Администратор босс-таймера",
@@ -402,7 +414,10 @@
       "accessUsers.title": "Доступ к сайту",
       "accessUsers.description": "Добавьте ID пользователей Discord, которым разрешён доступ к панели. ID главного администратора отдельно задаётся на сервере.",
       "accessUsers.userId": "ID пользователя Discord",
+      "accessUsers.label": "Подпись (необязательно)",
+      "accessUsers.labelHelp": "Оставьте пустым, чтобы загрузить отображаемое имя Discord.",
       "accessUsers.add": "Разрешить доступ",
+      "accessUsers.saveLabel": "Сохранить подпись",
       "accessUsers.remove": "Удалить",
       "accessUsers.empty": "Дополнительные пользователи пока не добавлены.",
       "accessUsers.saved": "Доступ к сайту сохранён.",
@@ -517,7 +532,10 @@
       "server.discordChannelsUnavailable": "Не удалось загрузить информацию о сервере Discord.",
       "server.primaryAdminOnly": "Только главный администратор может управлять доступом к сайту.",
       "server.invalidUserIds": "Список должен содержать действительные ID пользователей Discord.",
-      "server.ownerIdManagedInEnv": "ID главного администратора задан на сервере и не может быть добавлен здесь."
+      "server.ownerIdManagedInEnv": "ID главного администратора задан на сервере и не может быть добавлен здесь.",
+      "server.duplicateUserId": "В списке несколько раз указан один и тот же ID пользователя Discord.",
+      "server.userNameLength": "Подпись не должна превышать 80 символов.",
+      "server.userLookupFailed": "Не удалось автоматически загрузить пользователя Discord. Введите подпись вручную."
     }
   };
 
@@ -530,6 +548,9 @@
     "Nur der Hauptadmin darf Website-Zugriffe verwalten.": "server.primaryAdminOnly",
     "Die Nutzerliste muss gültige Discord-Benutzer-IDs enthalten.": "server.invalidUserIds",
     "Die Hauptadmin-ID ist festgelegt und kann hier nicht hinzugefügt werden.": "server.ownerIdManagedInEnv",
+    "Die Nutzerliste enthält eine Discord-Benutzer-ID mehrfach.": "server.duplicateUserId",
+    "Die Bezeichnung darf höchstens 80 Zeichen lang sein.": "server.userNameLength",
+    "Discord-Benutzer konnte nicht automatisch geladen werden. Gib eine manuelle Bezeichnung ein.": "server.userLookupFailed",
     "Die Discord-Berechtigung konnte gerade nicht geprüft werden.": "server.permissionCheck",
     "Die Discord-Anmeldung ist momentan nicht verfügbar. Bitte versuche es erneut.": "server.loginUnavailable",
     "Discord-Anmeldung fehlgeschlagen. Bitte starte sie erneut.": "server.oauthFailed",

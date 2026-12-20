@@ -192,27 +192,38 @@ def test_admin_api_requires_login_and_csrf(admin_client):
 def test_only_primary_admin_can_manage_website_access_ids(admin_client):
     client, cog = admin_client
     token = login(client)
-    cog.admin_get_web_user_ids = lambda: ["43"]
-    saved_user_ids = []
-    cog.admin_update_web_user_ids = lambda user_ids: saved_user_ids.extend(user_ids) or user_ids
+    cog.admin_get_web_users = lambda: [{"id": "43", "name": "Allowed user"}]
+    saved_users = []
+    cog.admin_update_web_users = lambda users: saved_users.extend(users) or users
 
     assert b'id="access-user-form"' in client.get("/").data
-    assert client.get("/api/access-users").get_json() == {"user_ids": ["43"]}
+    assert client.get("/api/access-users").get_json() == {
+        "users": [{"id": "43", "name": "Allowed user"}]
+    }
 
     assert client.put(
         "/api/access-users",
-        json={"user_ids": ["43", "44"]},
+        json={"users": [{"id": "43", "name": "Allowed user"}]},
     ).status_code == 400
-    assert saved_user_ids == []
+    assert saved_users == []
 
     response = client.put(
         "/api/access-users",
         headers={"X-CSRF-Token": token},
-        json={"user_ids": ["43", "44"]},
+        json={"users": [
+            {"id": "43", "name": "Allowed user"},
+            {"id": "44", "name": "Another user"},
+        ]},
     )
     assert response.status_code == 200
-    assert response.get_json() == {"user_ids": ["43", "44"]}
-    assert saved_user_ids == ["43", "44"]
+    assert response.get_json() == {"users": [
+        {"id": "43", "name": "Allowed user"},
+        {"id": "44", "name": "Another user"},
+    ]}
+    assert saved_users == [
+        {"id": "43", "name": "Allowed user"},
+        {"id": "44", "name": "Another user"},
+    ]
 
     with client.session_transaction() as session:
         session["discord_user"] = {"id": "43", "name": "Allowed user"}
@@ -222,7 +233,7 @@ def test_only_primary_admin_can_manage_website_access_ids(admin_client):
     assert client.put(
         "/api/access-users",
         headers={"X-CSRF-Token": token},
-        json={"user_ids": ["45"]},
+        json={"users": [{"id": "45", "name": ""}]},
     ).status_code == 403
 
 
@@ -478,6 +489,7 @@ def test_admin_backup_download_and_restore_includes_events_settings_and_images(a
     cog.boss_command_channel_id = 222
     cog.allowed_boss_manager_role_ids = frozenset({333})
     cog.admin_web_user_ids = frozenset({444})
+    cog.admin_web_user_names = {444: "Allowed User"}
     cog.bot_language = "ru"
     cog.static_events = {
         "backup-event": {
@@ -512,6 +524,7 @@ def test_admin_backup_download_and_restore_includes_events_settings_and_images(a
     assert manifest["bot_settings"]["allowed_boss_manager_role_ids"] == [333]
     assert manifest["bot_settings"]["bot_language"] == "ru"
     assert "admin_web_user_ids" not in manifest["bot_settings"]
+    assert "admin_web_user_names" not in manifest["bot_settings"]
     assert manifest["events"][0]["image_asset"] == "images/image-0001.png"
     assert manifest["events"][0]["image_name"] == image_path.name
     assert "image" not in manifest["events"][0]
@@ -519,6 +532,7 @@ def test_admin_backup_download_and_restore_includes_events_settings_and_images(a
     cog.static_events = {}
     cog.boss_timers = {1_800_000_001: {"name": "Manual timer"}}
     cog.admin_web_user_ids = frozenset({555})
+    cog.admin_web_user_names = {555: "Another User"}
     response = client.post(
         "/api/backup",
         headers={"X-CSRF-Token": token},
@@ -537,6 +551,7 @@ def test_admin_backup_download_and_restore_includes_events_settings_and_images(a
     assert cog.boss_command_channel_id == 222
     assert cog.allowed_boss_manager_role_ids == frozenset({333})
     assert cog.admin_web_user_ids == frozenset({555})
+    assert cog.admin_web_user_names == {555: "Another User"}
     assert cog.bot_language == "ru"
     assert cog.boss_timers[1_800_000_001]["name"] == "Manual timer"
     assert 1000 not in cog.boss_timers

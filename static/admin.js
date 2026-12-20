@@ -10,6 +10,7 @@ const botOutputLanguage = document.getElementById("bot-output-language");
 const managerRoleList = document.getElementById("manager-roles");
 const accessUserForm = document.getElementById("access-user-form");
 const accessUserIdInput = document.getElementById("access-user-id");
+const accessUserNameInput = document.getElementById("access-user-name");
 const accessUserList = document.getElementById("access-user-list");
 const imageDialog = document.getElementById("image-dialog");
 const fullEventImage = document.getElementById("full-event-image");
@@ -30,7 +31,7 @@ let roles = [];
 let timezones = [];
 let channels = [];
 let botSettings = null;
-let accessUserIds = [];
+let accessUsers = [];
 let pastedImage = null;
 
 async function api(url, options = {}) {
@@ -214,8 +215,8 @@ async function loadEvents() {
     }
     if (accessUserList) {
       try {
-        const accessUsers = await api("/api/access-users");
-        accessUserIds = accessUsers.user_ids;
+        const accessUserResponse = await api("/api/access-users");
+        accessUsers = accessUserResponse.users;
         renderAccessUsers();
       } catch (error) {
         showNotice(error.message, true);
@@ -294,32 +295,47 @@ function renderBotSettings() {
 function renderAccessUsers() {
   if (!accessUserList) return;
   accessUserList.replaceChildren();
-  if (!accessUserIds.length) {
+  if (!accessUsers.length) {
     accessUserList.append(makeElement("div", "access-user-empty", i18n.t("accessUsers.empty")));
     return;
   }
 
-  for (const userId of accessUserIds) {
+  for (const user of accessUsers) {
     const row = makeElement("div", "access-user-item");
-    const label = makeElement("span", "", userId);
+    const label = makeElement("span", "", user.name
+      ? `${user.name} (${user.id})`
+      : user.id);
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.value = user.name;
+    nameInput.placeholder = user.id;
+    nameInput.maxLength = 80;
+    nameInput.setAttribute("aria-label", i18n.t("accessUsers.label"));
+    const saveButton = makeElement("button", "button quiet", i18n.t("accessUsers.saveLabel"));
+    saveButton.type = "button";
+    saveButton.addEventListener("click", async () => {
+      await saveAccessUsers(accessUsers.map((entry) => entry.id === user.id
+        ? { ...entry, name: nameInput.value.trim() }
+        : entry));
+    });
     const removeButton = makeElement("button", "button quiet", i18n.t("accessUsers.remove"));
     removeButton.type = "button";
     removeButton.addEventListener("click", async () => {
-      await saveAccessUserIds(accessUserIds.filter((id) => id !== userId));
+      await saveAccessUsers(accessUsers.filter((entry) => entry.id !== user.id));
     });
-    row.append(label, removeButton);
+    row.append(label, nameInput, saveButton, removeButton);
     accessUserList.append(row);
   }
 }
 
-async function saveAccessUserIds(userIds) {
+async function saveAccessUsers(users) {
   try {
     const result = await api("/api/access-users", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user_ids: userIds })
+      body: JSON.stringify({ users })
     });
-    accessUserIds = result.user_ids;
+    accessUsers = result.users;
     renderAccessUsers();
     showNotice(i18n.t("accessUsers.saved"));
     return true;
@@ -593,9 +609,11 @@ if (accessUserForm) {
   accessUserForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const userId = accessUserIdInput.value.trim();
-    if (!userId || accessUserIds.includes(userId)) return;
-    if (await saveAccessUserIds([...accessUserIds, userId])) {
+    const userName = accessUserNameInput.value.trim();
+    if (!userId || accessUsers.some((user) => user.id === userId)) return;
+    if (await saveAccessUsers([...accessUsers, { id: userId, name: userName }])) {
       accessUserIdInput.value = "";
+      accessUserNameInput.value = "";
     }
   });
 }

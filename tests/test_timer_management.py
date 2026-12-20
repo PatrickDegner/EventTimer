@@ -3,6 +3,7 @@ import asyncio
 import json
 import time
 from datetime import datetime
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -484,6 +485,7 @@ def test_bot_settings_loads_saved_web_user_ids_and_ignores_legacy_role_access(co
             "allowed_boss_manager_role_ids": [400, 500],
             "admin_web_role_ids": [600],
             "admin_web_user_ids": [42, 600],
+            "admin_web_user_names": {"42": "Owner", "600": "Other Admin"},
             "bot_language": "ru",
         }),
         encoding="utf-8",
@@ -494,6 +496,7 @@ def test_bot_settings_loads_saved_web_user_ids_and_ignores_legacy_role_access(co
     assert cog.boss_command_channel_id == 300
     assert cog.allowed_boss_manager_role_ids == frozenset({400, 500})
     assert cog.admin_web_user_ids == frozenset({600})
+    assert cog.admin_web_user_names == {600: "Other Admin"}
     assert cog.bot_language == "ru"
 
 
@@ -523,6 +526,7 @@ def test_admin_update_bot_settings_persists_and_applies_valid_choices(cog):
     cog.boss_command_channel_id = 200
     cog.allowed_boss_manager_role_ids = frozenset({500})
     cog.admin_web_user_ids = frozenset({700})
+    cog.admin_web_user_names = {700: "Saved User"}
     cog.update_message_id = 700
     cog.upcoming_message_id = 800
 
@@ -541,6 +545,7 @@ def test_admin_update_bot_settings_persists_and_applies_valid_choices(cog):
     assert cog.allowed_boss_manager_role_ids == frozenset({400})
     assert cog.bot_language == "ru"
     assert cog.admin_web_user_ids == frozenset({700})
+    assert cog.admin_web_user_names == {700: "Saved User"}
     assert cog.update_message_id is None
     assert cog.upcoming_message_id is None
     saved = json.loads(cog.bot_settings_file.read_text(encoding="utf-8"))
@@ -548,6 +553,7 @@ def test_admin_update_bot_settings_persists_and_applies_valid_choices(cog):
         "boss_command_channel_id": 300,
         "allowed_boss_manager_role_ids": [400],
         "admin_web_user_ids": [700],
+        "admin_web_user_names": {"700": "Saved User"},
         "bot_language": "ru",
     }
 
@@ -563,21 +569,76 @@ def test_admin_update_bot_settings_rejects_unsupported_language(cog):
     assert not cog.bot_settings_file.exists()
 
 
-def test_admin_update_web_user_ids_persists_deduplicated_allowlist(cog):
-    cog.admin_web_user_ids = frozenset({43})
+def test_admin_update_web_users_fetches_names_and_persists_manual_labels(cog):
+    class FakeBot:
+        async def fetch_user(self, user_id):
+            assert user_id == 44
+            return SimpleNamespace(global_name="Fetched Name", name="discord-name")
 
-    updated = cog.admin_update_web_user_ids(["44", "44", "45"])
+    cog.bot = FakeBot()
+    updated = asyncio.run(cog.admin_update_web_users([
+        {"id": "44", "name": ""},
+        {"id": "45", "name": "Manual Label"},
+    ]))
 
-    assert updated == ["44", "45"]
+    assert updated == [
+        {"id": "44", "name": "Fetched Name"},
+        {"id": "45", "name": "Manual Label"},
+    ]
     assert cog.admin_web_user_ids == frozenset({44, 45})
+    assert cog.admin_web_user_names == {44: "Fetched Name", 45: "Manual Label"}
     saved = json.loads(cog.bot_settings_file.read_text(encoding="utf-8"))
     assert saved["admin_web_user_ids"] == [44, 45]
+    assert saved["admin_web_user_names"] == {
+        "44": "Fetched Name",
+        "45": "Manual Label",
+    }
 
 
-@pytest.mark.parametrize("user_ids", [["not-an-id"], [0], [42], "43"])
-def test_admin_update_web_user_ids_rejects_invalid_or_owner_ids(cog, user_ids):
+def test_admin_get_web_users_fetches_missing_existing_names(cog):
+    class FakeBot:
+        async def fetch_user(self, user_id):
+            assert user_id == 44
+            return SimpleNamespace(global_name="Existing User", name="discord-name")
+
+    cog.bot = FakeBot()
+    cog.admin_web_user_ids = frozenset({44})
+    users = asyncio.run(cog.admin_get_web_users())
+
+    assert users == [{"id": "44", "name": "Existing User"}]
+    assert cog.admin_web_user_names == {44: "Existing User"}
+    saved = json.loads(cog.bot_settings_file.read_text(encoding="utf-8"))
+    assert saved["admin_web_user_names"] == {"44": "Existing User"}
+
+
+def test_admin_update_web_users_falls_back_to_manual_label_when_lookup_fails(cog, boss_module):
+    class FakeBot:
+        async def fetch_user(self, user_id):
+            raise boss_module.discord.NotFound(
+                SimpleNamespace(status=404, reason="Not Found"),
+                "Unknown user",
+            )
+
+    cog.bot = FakeBot()
+    with pytest.raises(ValueError, match="manuelle Bezeichnung"):
+        asyncio.run(cog.admin_update_web_users([{"id": "45", "name": ""}]))
+
+    updated = asyncio.run(cog.admin_update_web_users([
+        {"id": "45", "name": "Manual Label"},
+    ]))
+
+    assert updated == [{"id": "45", "name": "Manual Label"}]
+
+
+@pytest.mark.parametrize("users", [
+    [{"id": "not-an-id", "name": ""}],
+    [{"id": "0", "name": ""}],
+    [{"id": "42", "name": ""}],
+    "43",
+])
+def test_admin_update_web_users_rejects_invalid_or_owner_ids(cog, users):
     with pytest.raises(ValueError):
-        cog.admin_update_web_user_ids(user_ids)
+        asyncio.run(cog.admin_update_web_users(users))
 
     assert cog.admin_web_user_ids == frozenset()
     assert not cog.bot_settings_file.exists()

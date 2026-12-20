@@ -1,226 +1,205 @@
-# Discord Raven Timer Bot
+<p align="center">
+  <img src="static/Timerchen.png" alt="Timerchen, the EventTimer mascot" width="180">
+</p>
 
-A Discord bot for manually managing recurring static events and fully configured one-time events, with real-time countdown timers.
+<h1 align="center">EventTimer</h1>
+
+<p align="center">
+  A Discord bot for scheduling recurring and one-time events, with a web dashboard for configuration.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10 or newer">
+  <img src="https://img.shields.io/badge/discord.py-2.x-5865F2?logo=discord&logoColor=white" alt="discord.py 2">
+  <img src="https://img.shields.io/badge/tests-pytest-0A9EDC?logo=pytest&logoColor=white" alt="pytest">
+</p>
+
+EventTimer helps Discord communities keep track of boss timers, game events, and other scheduled activities. Create events with slash commands or manage them from the browser. The bot posts reminders in your chosen Discord channel and keeps its schedules on disk.
 
 ## Features
 
-- Static recurring events with custom schedule, image, and alert settings
-- One-time manual events with custom date, time, image, and alert settings
-- Web settings for the bot message channel and command-manager roles
-- Editing of scheduled timers without deleting and re-adding them
-- Discord OAuth-protected multilingual web admin for creating, editing, and deleting scheduled events
-- Active timers survive a bot restart
-- Real-time timer management and intelligent update frequency
-- Automatic cleanup
+- Recurring events by weekday, daily, monthly, or every two weeks.
+- One-time events with timezone-aware dates and times.
+- Configurable alert lead time, mention, and event details.
+- Flask-based admin dashboard for event, channel, and access configuration.
+- Discord OAuth sign-in with an owner-managed allowlist of Discord user IDs.
+- Discord usernames fetched automatically, with an editable label as a fallback.
+- Event image uploads, clipboard paste, and a reusable image library.
+- JSON-based local persistence; no database service required.
+- English and German interface text.
 
-## Installation
+## How it fits together
 
-1. Install Python dependencies:
+```mermaid
+flowchart LR
+    Browser[Admin browser] -->|HTTPS| Web[Flask admin website]
+    Web <-->|Discord OAuth2| OAuth[Discord identity]
+    Web -->|schedule and settings| Bot[EventTimer bot]
+    Bot <-->|Gateway and API| Server[Discord server]
+    Bot <--> Files[(Local JSON data and images)]
+```
+
+The admin website and bot run in the same Python process. The website uses Discord OAuth to identify a user; the configured ID allowlist decides who can manage the dashboard.
+
+## Requirements
+
+- Python 3.10 or newer.
+- A Discord application and bot, invited to your server.
+- A Discord server where you can configure channels and roles.
+
+## Quick start
+
+### Linux (including Debian)
 
 ```bash
-pip install -r requirements.txt
+git clone https://github.com/PatrickDegner/EventTimer.git
+cd EventTimer
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+cp .env.example .env
 ```
 
-2. Copy `.env.example` to `.env` and set your bot token. Configure the bot channel and command-manager roles in the admin website.
-
-To enable the admin website, create or select the bot's application in the [Discord Developer Portal](https://discord.com/developers/applications). Copy its Application ID and Client Secret into `.env`, then add the exact `DISCORD_OAUTH_REDIRECT_URI` value under OAuth2 Redirects. Set `ADMIN_WEB_GUILD_ID` to the bot's server ID and `ADMIN_WEB_OWNER_ID` to the primary administrator's Discord user ID. The owner ID is required for the first login and remains the primary admin. The owner can add and remove other permitted Discord user IDs in the website settings; this access list is stored in `data/bot_settings.json`.
-
-The website's **Bot settings** section lets website admins choose the bot message channel, the roles allowed to run management `/boss` commands, and the language used by Discord bot messages (German, English, or Russian). Changes take effect immediately and persist in `data/bot_settings.json`; that file takes precedence over the optional initial values in `.env`. Website access roles and OAuth credentials remain separate.
-
-Website access is based on exact Discord user IDs, independently of the roles used to authorize `/boss` management commands. Do not select the server's `@everyone` role for command management; Discord gives it the same ID as the server.
-
-Keep `DISCORD_OAUTH_CLIENT_SECRET` private and never commit it. The OAuth flow only requests the `identify` scope. On each request, the website checks the signed-in Discord user ID against the primary admin ID and the owner-managed access list.
-
-The admin website starts with the bot and is disabled until OAuth settings, a server ID, and `ADMIN_WEB_OWNER_ID` are configured. Open it at the host and port configured by `ADMIN_WEB_HOST` and `ADMIN_WEB_PORT`. It binds to `127.0.0.1:8080` by default; for LAN access, bind to a private interface and allow the port only from your trusted network. Use HTTPS (for example, through a reverse proxy) or a VPN for network access; do not expose the unencrypted site directly to the public internet. The OAuth redirect URL must match the one registered in the Discord Developer Portal exactly.
-
-`TIMEZONE` is the IANA name of your guild's timezone and defines what `20:00` means in `/boss add static`, `/boss add onetime`, and `/boss edit`. If it is omitted the bot falls back to the host machine's local time, which means moving the bot to a different server would silently shift every event. Setting it explicitly is recommended.
-
-Startup retry settings are optional. If omitted, the defaults are:
-
-```env
-STARTUP_RETRY_DELAY_SECONDS=2
-MAX_STARTUP_RETRIES=10
-```
-
-3. Run the bot:
+Edit `.env` with your bot token and timezone, then start the bot:
 
 ```bash
 python main.py
 ```
 
-## Usage
+If you prefer not to activate the virtual environment, run `.venv/bin/python main.py`.
 
-Use the `/boss` slash commands to add, list, edit, skip, and delete events.
-
-The web admin provides the same event management without Discord commands and supports German, English, and Russian. Choose a language from the selector; the preference is saved in your browser. Sign in with Discord; only the primary admin ID from `.env` and user IDs explicitly added by that admin can access the website. Only the primary admin can edit this access list. The site can create, edit, and delete recurring and one-time event definitions, update upcoming scheduled timers immediately, and upload, select, or paste event images with `Ctrl+V` while the event editor is open. New uploads keep their original filename (with a numbered suffix when that name already exists); existing files are not renamed automatically, so upload them again if you want to change their stored names. Click an event image to view it full screen. Use **Duplicate** to open a copy in the editor with its event settings and image prefilled; it is only created when saved. Download a ZIP backup from **Settings** to preserve event definitions, bot channel and command-role settings, output language, and referenced images. Restoring a backup replaces the current event definitions and those bot settings. OAuth credentials, `.env` values, the website user allowlist, and active manual timers are not included. For one-time events, enter an absolute date or a relative duration such as `15h 26min`, `1 Tag 21 Stunden 5 Minuten`, or Russian `через 15 часов 26 минут`; the bot calculates the date and time automatically. Relative durations accept abbreviations and decimal values as well. For alert mentions, choose `@here`, `@everyone`, or a role from the configured server. Role selections are stored as Discord role mentions by ID. Events are automatically listed by their next scheduled occurrence; manually reordering them is not available and does not change the bot's timer sequence. Event images are kept in `data/static_images/`.
-
-Create recurring events with `/boss add static`, or create a fully configured event that runs once with `/boss add onetime`.
-
-### Commands
-- `/boss add static <name> <schedule> <time> [image] [alert_time] [alert_mention] [extra_informations]` - create a recurring event
-- `/boss add onetime <name> <date> <time> [image] [alert_time] [alert_mention] [extra_informations]` - create a fixed one-time event
-- `/boss list` — show upcoming timers
-- `/boss edit <boss_name> [new_time] [alert_time] [alert_mention] [extra_informations] [timezone]` — change the next scheduled timer for a boss
-- `/boss skip <name>` — skip the next occurrence of a recurring static event
-- `/boss delete <boss_name>` — delete timers by name, after a confirmation prompt
-
-Boss/event names have autocomplete on `/boss edit`, `/boss skip`, and `/boss delete`, so there is no need to type long names by hand. `/boss skip` suggests recurring static events only.
-
-### Command permissions
-- `/boss list` can be used by everyone.
-- `/boss add static`, `/boss add onetime`, `/boss edit`, `/boss skip`, and `/boss delete` require one of the command-manager roles selected in the admin website.
-- Any one selected role is enough. Manage command-manager roles in the admin website.
-- Do not add the `@everyone` role; Discord uses the server ID as that role's ID, and it must not grant management access.
-- If no command-manager roles are selected, add/edit/delete commands are blocked for everyone.
-
-### Editing a timer
-
-`/boss edit` changes the **soonest** scheduled timer whose name matches. Provide at least one field to change:
-
-- `new_time`: a duration from now (`1h30m`, `45m`, `90` = 90 minutes), a clock time (`20:00`, rolls to tomorrow if it already passed today), or an absolute `YYYY-MM-DD HH:MM`
-- `alert_time`: new alert lead time between 60 and 3600 seconds (`5m`, `15m`, `600`)
-- `alert_mention`: new mention such as `@role`, `@everyone`, or `LW`
-- `extra_informations`: replacement text shown under the event message
-- `timezone`: optional IANA timezone `new_time` is given in. Defaults to `TIMEZONE` from `.env`
-
-If the timer is moved back outside its alert window, the alert is re-armed and will fire again. Editing an occurrence of a static event only affects that occurrence; the next one follows the saved schedule again.
-
-### Skipping a static occurrence
-
-`/boss skip <name>` removes the soonest scheduled occurrence of a recurring static event and immediately schedules its following occurrence. The recurring event definition and image are kept, and the skip survives a bot restart. One-time events cannot be skipped with this command.
-
-### Deleting a timer
-
-`/boss delete` does not delete anything immediately. It first shows what would be removed — how many timers and how many saved static/one-time events, with the spawn time of each timer — and waits for you to press **Delete** or **Cancel**. The prompt expires after 60 seconds without deleting anything.
-
-Deleting a static or one-time event removes its saved definition, so it stops recurring. Reusable images in `data/static_images/` are retained.
-
-### Shared image library
-- Put reusable images in `data/static_images/`.
-- Name files after the boss, for example: `bjorn.jpg`, `chaos_priest.jpg`.
-- For one-time events, the bot reuses a matching image from `data/static_images/` before using an uploaded image.
-- Image names are matched case-insensitively and support `.png`, `.jpg`, `.jpeg`, and `.webp`.
-
-### Timezones
-
-All absolute times (`/boss add static`, `/boss add onetime`, and `/boss edit` with a clock time or date) are interpreted in the timezone set by `TIMEZONE` in `.env`. Durations like `1h30m` are relative, so they are unaffected.
-
-Someone in a different timezone can enter their **own** local time by passing the optional `timezone` option, which has autocomplete over all IANA zone names:
-
-```
-/boss add onetime name: Raid date: tomorrow time: 20:00 timezone: America/New_York
-```
-
-With `TIMEZONE=Europe/Berlin`, that schedules 20:00 New York time, which is 02:00 the following day in Berlin. Without the option it would have scheduled 20:00 Berlin time, i.e. 14:00 in New York.
-
-The `timezone` option also controls what `today` and `tomorrow` mean, so a US user entering `today` at 19:00 their time gets their own date rather than the German one.
-
-Every confirmation reply names the timezone used and includes a Discord timestamp, which each member sees rendered in their own local time:
-
-```
-✅ One-time event 'Raid' added for 2026-08-29 at 20:00 (America/New_York) with alert timing 300s and mention @here.
-Starts <t:1788048000:F> which is <t:1788048000:R>.
-```
-
-For recurring static events the chosen timezone is stored with the event, so every future occurrence follows that zone's clock, including its daylight saving changes.
-
-### Static event format
-- `name`: a human-friendly event name, e.g. `Dragon Spawn`
-- `schedule`: recurring days, for example:
-  - `daily`
-  - `weekdays`
-  - `weekends`
-  - `monthly`
-  - `first of month`
-  - `every 15th`
-  - `15th of month`
-  - `Tuesday and Thursday`
-  - `Sunday`
-- `time`: 24-hour time in `HH:MM` format, e.g. `19:30`
-- `image`: optional uploaded image; if omitted, clipboard image is used
-- `alert_time`: optional alert timing between 60 and 3600 seconds (examples: `5m`, `15m`, `60`)
-- `alert_mention`: optional text mention for alerts like `@role`, `@everyone`, or `LW`
-- `extra_informations`: optional text shown under the event message
-- `timezone`: optional IANA timezone the `time` is given in, e.g. `America/New_York`. Defaults to `TIMEZONE` from `.env`
-
-### One-time event format
-- `name`: a human-friendly event name, e.g. `Castle Push`
-- `date`: one of these formats:
-  - `today`
-  - `tomorrow`
-  - `YYYY-MM-DD` for example `2026-07-12`
-  - `DD.MM.YYYY` for example `12.07.2026`
-  - `DD/MM/YYYY` for example `12/07/2026`
-- `time`: 24-hour time in `HH:MM` format, e.g. `19:30`
-- `image`: optional uploaded image; if omitted, clipboard image is used
-- `alert_time`: optional alert timing between 60 and 3600 seconds (examples: `5m`, `15m`, `60`)
-- `alert_mention`: optional text mention for alerts like `@role`, `@everyone`, or `LW`
-- `extra_informations`: optional text shown under the event message
-- `timezone`: optional IANA timezone the `date` and `time` are given in, e.g. `America/New_York`. Defaults to `TIMEZONE` from `.env`
-- The command rejects dates/times that are already in the past.
-
-### Examples
-- `/boss add static Dragon Saturday 20:00`
-- `/boss add static Dragon Saturday 20:00` + `alert_mention: @everyone`
-- `/boss add static Dragon Saturday 20:00` + `alert_mention: @LW`
-- `/boss add static Dragon Saturday 20:00` + `alert_mention: LW`
-- `/boss add static MonthlyRaid monthly 20:00`
-- `/boss add static MonthlyRaid "first of month" 20:00`
-- `/boss add static MonthlyRaid "every 15th" 20:00 timezone: Europe/Berlin`
-- `/boss add static ArenaBoss "Tuesday and Thursday" 18:15`
-- `/boss add static WeekendRaid "every 2 weeks on Saturday" 22:30` — starts on the next upcoming Saturday and repeats every 14 days
-- `/boss add static WeekendRaid weekends 12:00` + image + `alert_time: 15m`
-- `/boss add onetime CastlePush 2026-07-12 20:00`
-- `/boss add onetime CastlePush today 20:00`
-- `/boss add onetime CastlePush tomorrow 20:00`
-- `/boss add onetime CastlePush 12.07.2026 20:00` + `alert_mention: @everyone`
-- `/boss add onetime CastlePush 12/07/2026 20:00` + image + `alert_time: 10m`
-- `/boss add onetime CastlePush tomorrow 20:00` + `timezone: America/New_York`
-- `/boss edit Megir` + `new_time: 1h30m`
-- `/boss edit Megir` + `new_time: 20:00` + `alert_time: 15m`
-- `/boss edit Megir` + `new_time: 2026-07-12 20:00`
-- `/boss edit Megir` + `alert_mention: @everyone`
-
-## Testing
-
-Run the unit tests:
-
-```bash
-python -m pytest
-```
-
-On Windows, use the virtual environment interpreter directly:
+### Windows PowerShell
 
 ```powershell
-.\venv\Scripts\python.exe -m pytest
+git clone https://github.com/PatrickDegner/EventTimer.git
+Set-Location EventTimer
+py -3.10 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+python main.py
 ```
 
-## Notes
-- Saved non-static timers in `data/timers.json` are restored on startup for compatibility with existing timer data. Static event occurrences are rebuilt from `data/events.json`. Existing `static_events.json` files are migrated automatically.
-- Bot channel, command-manager roles, and Discord output language (`de`, `en`, or `ru`) are stored in `data/bot_settings.json`.
-- Static event images are stored in `data/static_images/`.
-- One-time event images are stored in `data/static_images/` and are deleted automatically after the event fires or if the event is deleted.
-- Existing images in `data/boss_images/` are migrated into `data/static_images/` at startup.
-- On startup, the bot removes leftover temporary PNG files from `data/`, except those still referenced by a restored timer.
+The bot can run without the admin website. Configure the Discord bot first; the dashboard becomes available after its OAuth and owner settings are provided.
 
-## Project Structure
+## Discord bot setup
 
+1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).
+2. Create a bot, copy its token, and put the token in `.env` as `BOT_TOKEN`. Keep this secret private.
+3. Invite the bot to your server with the `bot` and `applications.commands` OAuth scopes. Grant the channel and role permissions it needs to post event messages and reminders.
+4. Copy your server's ID and your Discord user ID (enable Developer Mode in Discord, then use **Copy Server ID** / **Copy User ID**).
+5. Set `TIMEZONE` to your server's default IANA timezone, for example `Europe/Berlin`.
+6. Start the bot. Use the dashboard setup below to select the event channel and, if desired, restrict slash-command management to specific roles.
+
+## Admin website and access
+
+The website is disabled until Discord OAuth and the owner are configured. Add these values to `.env`:
+
+| Variable | Purpose |
+| --- | --- |
+| `DISCORD_OAUTH_CLIENT_ID` | Application's client ID from the Developer Portal. |
+| `DISCORD_OAUTH_CLIENT_SECRET` | Application's OAuth2 client secret. Keep it private. |
+| `DISCORD_OAUTH_REDIRECT_URI` | Exact public callback URL, ending in `/oauth/callback`. |
+| `ADMIN_WEB_GUILD_ID` | Discord server ID used by the dashboard. |
+| `ADMIN_WEB_OWNER_ID` | Discord user ID of the primary administrator. |
+| `ADMIN_WEB_HOST` | Bind address; defaults to `127.0.0.1`. |
+| `ADMIN_WEB_PORT` | Listen port; defaults to `8080`. |
+
+In the Developer Portal, add the exact same `DISCORD_OAUTH_REDIRECT_URI` under **OAuth2 → Redirects**. For example:
+
+```text
+https://your-public-host.example/oauth/callback
 ```
-DiscordRavenTimer/
-├── main.py
-├── requirements.txt
-├── pytest.ini
-├── .env
-├── cogs/
-│   └── boss_timers.py
-├── data/
-│   ├── events.json
-│   ├── timers.json
-│   ├── static_images/
-├── tests/
-│   ├── conftest.py
-│   ├── helpers.py
-│   ├── test_boss_timers.py
-│   ├── test_timer_management.py
-│   └── images/            (git-ignored local screenshots)
+
+The primary administrator signs in and can add or remove other Discord user IDs in the dashboard. Names are looked up through Discord when possible; a custom label can be entered or edited to make an ID recognizable.
+
+Website access is based on the exact allowlisted Discord user IDs, not Discord server roles. The primary administrator alone can manage this allowlist; other allowed users can manage the rest of the dashboard. Slash-command manager roles are configured separately and do not grant website access.
+
+### Exposing the website
+
+Keep the web port bound to localhost and expose it through an HTTPS reverse proxy or tunnel. For a temporary Cloudflare Quick Tunnel:
+
+```bash
+cloudflared tunnel --url http://127.0.0.1:8080
+```
+
+Use the generated HTTPS URL as the base of `DISCORD_OAUTH_REDIRECT_URI`, followed by `/oauth/callback`, and register that exact callback in the Discord Developer Portal. Quick Tunnel URLs are temporary and can change when restarted; update both locations when they do. Quick Tunnels are intended for testing and do not have an uptime guarantee.
+
+Cloudflare Access can be added as an extra sign-in layer, but is not required for EventTimer's Discord OAuth and user-ID allowlist. Do not expose the Flask port directly to the public internet.
+
+## Using the bot
+
+The bot provides the `/boss` slash-command group:
+
+| Command | Description |
+| --- | --- |
+| `/boss add static` | Add a recurring event. |
+| `/boss add onetime` | Add a one-time event. |
+| `/boss list` | Show upcoming timers. |
+| `/boss edit` | Change the next timer for an event. |
+| `/boss skip` | Skip the next occurrence of a recurring event. |
+| `/boss delete` | Remove an event and its timers (with confirmation). |
+
+For event creation, provide an image attachment where prompted. The dashboard also supports uploading an image, pasting one from the clipboard, or selecting a saved image.
+
+### Schedule and time examples
+
+Recurring schedules accept values such as:
+
+```text
+daily
+weekdays
+weekends
+Tuesday and Thursday
+every 2 weeks on Saturday
+monthly
+15th
+```
+
+Times use 24-hour `HH:MM` format. One-time dates accept `YYYY-MM-DD`, `DD.MM.YYYY`, or `DD/MM/YYYY`, as well as `today` and `tomorrow`. Use the `timezone` option to specify an IANA timezone such as `America/New_York`; otherwise the configured server timezone is used.
+
+Alerts default to five minutes before an event. Configure an alert from 1 to 60 minutes, and choose a mention such as `@here`, `@everyone`, or a role.
+
+## Configuration reference
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `BOT_TOKEN` | — | Required to connect the Discord bot. |
+| `TIMEZONE` | System timezone | Default timezone for schedules; use an IANA name such as `Europe/Berlin`. |
+| `STARTUP_RETRY_DELAY_SECONDS` | `2` | Delay between connection retries. |
+| `MAX_STARTUP_RETRIES` | `10` | Set to `0` to retry indefinitely. |
+| `DISCORD_OAUTH_CLIENT_ID` | — | Enables dashboard Discord OAuth. |
+| `DISCORD_OAUTH_CLIENT_SECRET` | — | Enables dashboard Discord OAuth. |
+| `DISCORD_OAUTH_REDIRECT_URI` | — | Must exactly match the Developer Portal callback URL. |
+| `ADMIN_WEB_GUILD_ID` | — | Discord server used by the admin website. |
+| `ADMIN_WEB_OWNER_ID` | — | Primary dashboard administrator's Discord user ID. |
+| `ADMIN_WEB_HOST` | `127.0.0.1` | Web server bind address. Keep local when using a proxy or tunnel. |
+| `ADMIN_WEB_PORT` | `8080` | Web server port. |
+
+See [`.env.example`](.env.example) for the environment file template. Never commit `.env`, bot tokens, or OAuth client secrets.
+
+## Data and backups
+
+Runtime configuration and timer data are stored locally under `data/` (`bot_settings.json`, `events.json`, and `timers.json`); event images are kept in `data/static_images/`. These files are created as the bot runs and are intentionally not part of a source-code checkout. Back up the runtime data and images regularly, and stop the bot before manually editing its JSON files.
+
+The dashboard's website-user allowlist is stored in the bot settings and is separate from event/timer backups. Keep a secure copy of your `.env` values as well; they contain credentials and are not included in application backups.
+
+## Development
+
+Install the requirements as described above, then run the test suite:
+
+```bash
+python -m pytest -q
+```
+
+Useful project locations:
+
+```text
+main.py             Bot startup
+admin_web.py        Flask website and Discord OAuth
+cogs/               Discord bot features and event scheduling
+templates/          Admin website templates
+static/             Website assets and project mascot
+tests/              Automated tests
+data/               Runtime settings and timer data (created locally)
 ```

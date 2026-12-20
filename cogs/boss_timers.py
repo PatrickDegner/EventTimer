@@ -186,8 +186,11 @@ class BossTimers(commands.Cog):
                 else None
             )
         except ValueError as exc:
-            raise ValueError("ADMIN_WEB_OWNER_ID must be a positive numeric Discord user ID.") from exc
+            raise ValueError(
+                "ADMIN_WEB_OWNER_ID must be a positive numeric Discord user ID."
+            ) from exc
         self.admin_web_user_ids = frozenset()
+        self.admin_web_user_names = {}
         self._load_bot_settings()
         self.static_image_dir.mkdir(parents=True, exist_ok=True)
         self.static_events = {}
@@ -313,6 +316,19 @@ class BossTimers(commands.Cog):
                 'admin_web_user_ids',
             )
             self.admin_web_user_ids = user_ids - {self.admin_web_owner_id}
+        saved_user_names = settings.get('admin_web_user_names', {})
+        if not isinstance(saved_user_names, dict):
+            raise ValueError("admin_web_user_names must be an object.")
+        self.admin_web_user_names = {}
+        for user_id_text, name in saved_user_names.items():
+            user_id = self._parse_settings_id(user_id_text, 'admin_web_user_names')
+            if user_id not in self.admin_web_user_ids:
+                continue
+            if not isinstance(name, str) or not name.strip() or len(name.strip()) > 80:
+                raise ValueError(
+                    "admin_web_user_names must contain non-empty names of at most 80 characters."
+                )
+            self.admin_web_user_names[user_id] = name.strip()
 
     def _write_bot_settings(
         self,
@@ -320,14 +336,28 @@ class BossTimers(commands.Cog):
         role_ids: frozenset[int],
         bot_language: str | None = None,
         admin_web_user_ids: frozenset[int] | None = None,
+        admin_web_user_names: dict[int, str] | None = None,
     ):
         self.bot_settings_file.parent.mkdir(parents=True, exist_ok=True)
+        user_ids = (
+            self.admin_web_user_ids
+            if admin_web_user_ids is None
+            else admin_web_user_ids
+        )
+        user_names = (
+            self.admin_web_user_names
+            if admin_web_user_names is None
+            else admin_web_user_names
+        )
         payload = {
             'boss_command_channel_id': channel_id,
             'allowed_boss_manager_role_ids': sorted(role_ids),
-            'admin_web_user_ids': sorted(
-                self.admin_web_user_ids if admin_web_user_ids is None else admin_web_user_ids
-            ),
+            'admin_web_user_ids': sorted(user_ids),
+            'admin_web_user_names': {
+                str(user_id): user_names[user_id]
+                for user_id in sorted(user_ids)
+                if user_id in user_names and user_names[user_id].strip()
+            },
             'bot_language': bot_language or getattr(self, 'bot_language', DEFAULT_BOT_LANGUAGE),
         }
         temporary_path = None
@@ -863,25 +893,104 @@ class BossTimers(commands.Cog):
             'bot_language': getattr(self, 'bot_language', DEFAULT_BOT_LANGUAGE),
         }
 
-    def admin_get_web_user_ids(self) -> list[str]:
-        return sorted(str(user_id) for user_id in self.admin_web_user_ids)
+    async def admin_get_web_users(self) -> list[dict[str, str]]:
+        updated_user_names = dict(self.admin_web_user_names)
+        names_changed = False
+        for user_id in sorted(self.admin_web_user_ids):
+            if updated_user_names.get(user_id):
+                continue
+            try:
+                user = await self.bot.fetch_user(user_id)
+            except discord.NotFound:
+                print(f"Could not fetch a Discord profile for allowlisted user {user_id}.")
+                continue
+            except (discord.Forbidden, discord.HTTPException) as exc:
+                print(f"Could not fetch a Discord profile for allowlisted user {user_id}: {exc}")
+                continue
 
-    def admin_update_web_user_ids(self, user_ids) -> list[str]:
-        parsed_user_ids = self._parse_settings_user_ids(
-            user_ids,
-            'admin_web_user_ids',
-        )
-        if self.admin_web_owner_id in parsed_user_ids:
-            raise ValueError("Die Hauptadmin-ID ist festgelegt und kann hier nicht hinzugefügt werden.")
+            name = str(getattr(user, 'global_name', None) or user.name).strip()
+            updated_user_names[user_id] = name or str(user_id)
+            names_changed = True
 
+        if names_changed:
+            self._write_bot_settings(
+                self.boss_command_channel_id,
+                self.allowed_boss_manager_role_ids,
+                getattr(self, 'bot_language', DEFAULT_BOT_LANGUAGE),
+                admin_web_user_ids=self.admin_web_user_ids,
+                admin_web_user_names=updated_user_names,
+            )
+            self.admin_web_user_names = updated_user_names
+
+        return [
+            {
+                'id': str(user_id),
+                'name': updated_user_names.get(user_id, ''),
+            }
+            for user_id in sorted(self.admin_web_user_ids)
+        ]
+
+    async def admin_update_web_users(self, users) -> list[dict[str, str]]:
+        if not isinstance(users, list):
+            raise ValueError("Die Nutzerliste muss gültige Discord-Benutzer-IDs enthalten.")
+
+        updated_user_ids = set()
+        updated_user_names = {}
+        for entry in users:
+            if not isinstance(entry, dict):
+                raise ValueError("Die Nutzerliste muss gültige Discord-Benutzer-IDs enthalten.")
+            try:
+                user_id = self._parse_settings_id(entry.get('id'), 'admin_web_user_ids')
+            except ValueError as exc:
+                raise ValueError(
+                    "Die Nutzerliste muss gültige Discord-Benutzer-IDs enthalten."
+                ) from exc
+            if user_id == self.admin_web_owner_id:
+                raise ValueError(
+                    "Die Hauptadmin-ID ist festgelegt und kann hier nicht hinzugefügt werden."
+                )
+            if user_id in updated_user_ids:
+                raise ValueError("Die Nutzerliste enthält eine Discord-Benutzer-ID mehrfach.")
+
+            name = entry.get('name', '')
+            if not isinstance(name, str) or len(name.strip()) > 80:
+                raise ValueError(
+                    "Die Bezeichnung muss höchstens 80 Zeichen lang sein."
+                )
+            name = name.strip()
+            if not name and user_id in self.admin_web_user_ids:
+                name = self.admin_web_user_names.get(user_id) or str(user_id)
+            elif not name:
+                try:
+                    user = await self.bot.fetch_user(user_id)
+                except discord.NotFound as exc:
+                    raise ValueError(
+                        "Discord-Benutzer konnte nicht automatisch geladen werden. "
+                        "Gib eine manuelle Bezeichnung ein."
+                    ) from exc
+                except (discord.Forbidden, discord.HTTPException) as exc:
+                    raise ValueError(
+                        "Discord-Benutzer konnte nicht automatisch geladen werden. "
+                        "Gib eine manuelle Bezeichnung ein."
+                    ) from exc
+                name = str(getattr(user, 'global_name', None) or user.name).strip()
+                if not name:
+                    name = str(user_id)
+
+            updated_user_ids.add(user_id)
+            updated_user_names[user_id] = name
+
+        updated_user_ids = frozenset(updated_user_ids)
         self._write_bot_settings(
             self.boss_command_channel_id,
             self.allowed_boss_manager_role_ids,
             getattr(self, 'bot_language', DEFAULT_BOT_LANGUAGE),
-            admin_web_user_ids=parsed_user_ids,
+            admin_web_user_ids=updated_user_ids,
+            admin_web_user_names=updated_user_names,
         )
-        self.admin_web_user_ids = parsed_user_ids
-        return self.admin_get_web_user_ids()
+        self.admin_web_user_ids = updated_user_ids
+        self.admin_web_user_names = updated_user_names
+        return await self.admin_get_web_users()
 
     async def admin_update_bot_settings(self, settings) -> dict:
         if not isinstance(settings, dict):
