@@ -8,7 +8,7 @@ from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import timedelta
 from functools import wraps
 from pathlib import Path
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
 from flask import (
     Flask,
@@ -250,7 +250,7 @@ def create_admin_app(
         events = controller.dispatch(controller.cog.admin_list_events)
         for event in events:
             image = event.get("image")
-            event["image_url"] = f"/images/{quote(image, safe='')}" if image else None
+            event["image_url"] = f"/images?{urlencode({'path': image})}" if image else None
         return jsonify(events)
 
     @app.get("/api/images")
@@ -379,9 +379,12 @@ def create_admin_app(
         result = controller.dispatch(controller.cog.admin_import_backup, backup)
         return jsonify(ok=True, **result)
 
+    @app.get("/images")
     @app.get("/images/<path:image_path>")
     @login_required(json_response=True)
-    def event_image(image_path):
+    def event_image(image_path: str | None = None):
+        if image_path is None:
+            image_path = request.args.get("path", "")
         path = controller.dispatch(controller.cog.admin_resolve_image, image_path)
         if path is None:
             abort(404)

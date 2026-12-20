@@ -794,7 +794,7 @@ def test_admin_creates_one_time_event_from_russian_relative_duration(admin_clien
     assert event["next_timestamp"] == now + 45 * 3600 + 5 * 60
 
 
-def test_admin_event_image_preview_is_authenticated_and_path_limited(admin_client, tmp_path):
+def test_admin_event_image_preview_is_authenticated_and_path_limited(admin_client, tmp_path, monkeypatch):
     client, cog = admin_client
     token = login(client)
     image_path = image_file(cog)
@@ -810,6 +810,19 @@ def test_admin_event_image_preview_is_authenticated_and_path_limited(admin_clien
     image_url = client.get("/api/events").get_json()[0]["image_url"]
     assert client.get(image_url).status_code == 200
     assert client.get("/images/C%3A%2FWindows%2Fsecret.png").status_code == 404
+    assert client.get("/images?path=C%3A%2FWindows%2Fsecret.png").status_code == 404
+
+    unix_image_path = "/tmp/static_images/event.png"
+    original_resolver = cog.admin_resolve_image
+    monkeypatch.setattr(
+        cog,
+        "admin_resolve_image",
+        lambda path: image_path if path == unix_image_path else original_resolver(path),
+    )
+    cog.static_events[event_id]["image"] = unix_image_path
+    unix_image_url = client.get("/api/events").get_json()[0]["image_url"]
+    assert unix_image_url == "/images?path=%2Ftmp%2Fstatic_images%2Fevent.png"
+    assert client.get(unix_image_url).status_code == 200
 
     outside = tmp_path / "secret.png"
     outside.write_bytes(image_path.read_bytes())
