@@ -1,0 +1,581 @@
+const csrfToken = document.getElementById("csrf-token").value;
+const eventGrid = document.getElementById("events");
+const eventDialog = document.getElementById("event-dialog");
+const eventForm = document.getElementById("event-form");
+const eventFormNotice = document.getElementById("event-form-notice");
+const botSettingsForm = document.getElementById("bot-settings-form");
+const botSettingsDialog = document.getElementById("bot-settings-dialog");
+const botCommandChannel = document.getElementById("bot-command-channel");
+const botOutputLanguage = document.getElementById("bot-output-language");
+const managerRoleList = document.getElementById("manager-roles");
+const imageDialog = document.getElementById("image-dialog");
+const fullEventImage = document.getElementById("full-event-image");
+const notice = document.getElementById("notice");
+const mentionSelect = document.getElementById("mention-select");
+const mentionValueInput = document.getElementById("mention-value");
+const eventDateInput = document.getElementById("event-date");
+const eventTimeInput = eventForm.elements.namedItem("time");
+const eventTimeField = document.getElementById("time-field");
+const imageUploadInput = document.getElementById("image-upload");
+const imageClipboardStatus = document.getElementById("image-clipboard-status");
+const backupUploadInput = document.getElementById("backup-upload");
+const timezoneOptions = document.getElementById("timezone-options");
+const i18n = window.adminI18n;
+let events = [];
+let images = [];
+let roles = [];
+let timezones = [];
+let channels = [];
+let botSettings = null;
+let pastedImage = null;
+
+async function api(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  headers.set("X-CSRF-Token", csrfToken);
+  const response = await fetch(url, { ...options, headers });
+  if (response.status === 401) {
+    window.location.assign("/login");
+    throw new Error(i18n.t("error.sessionExpired"));
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error
+      ? i18n.translateServerMessage(data.error)
+      : i18n.t("error.requestFailed"));
+  }
+  return data;
+}
+
+function showNotice(message, isError = false) {
+  notice.textContent = i18n.translateServerMessage(message);
+  notice.classList.toggle("error", isError);
+  notice.hidden = !message;
+  if (message) window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function showEventFormNotice(message) {
+  eventFormNotice.textContent = message;
+  eventFormNotice.hidden = !message;
+  if (message) eventFormNotice.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+function clearPastedImage() {
+  pastedImage = null;
+  imageClipboardStatus.textContent = "";
+  imageClipboardStatus.hidden = true;
+}
+
+function formatNext(timestamp) {
+  if (!timestamp) return i18n.t("status.noUpcoming");
+  return new Date(timestamp * 1000).toLocaleString(i18n.locale, {
+    weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"
+  });
+}
+
+function formatEventDate(date) {
+  const parsed = new Date(`${date}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return date;
+  return parsed.toLocaleDateString(i18n.locale, {
+    year: "numeric", month: "short", day: "numeric"
+  });
+}
+
+function makeElement(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+function renderEvents() {
+  eventGrid.replaceChildren();
+  document.getElementById("event-count").textContent = String(events.length);
+  document.getElementById("empty-state").hidden = events.length !== 0;
+  const orderedEvents = [...events].sort((left, right) => {
+    const leftNext = Number.isFinite(left.next_timestamp) ? left.next_timestamp : Number.POSITIVE_INFINITY;
+    const rightNext = Number.isFinite(right.next_timestamp) ? right.next_timestamp : Number.POSITIVE_INFINITY;
+    return leftNext - rightNext || left.name.localeCompare(right.name, i18n.locale);
+  });
+  const next = orderedEvents.find((event) => Number.isFinite(event.next_timestamp));
+  document.getElementById("next-event").textContent = next
+    ? `${next.name} · ${formatNext(next.next_timestamp)}`
+    : i18n.t("status.noUpcoming");
+
+  for (const event of orderedEvents) {
+    const card = makeElement("article", "event-card");
+    card.dataset.id = event.id;
+
+    if (event.image_url) {
+      const imageButton = makeElement("button", "event-image-button");
+      imageButton.type = "button";
+      imageButton.setAttribute("aria-label", i18n.t("image.open", { name: event.name }));
+      imageButton.addEventListener("click", () => {
+        fullEventImage.src = event.image_url;
+        fullEventImage.alt = event.name;
+        imageDialog.showModal();
+      });
+      const image = makeElement("img", "event-image");
+      image.src = event.image_url;
+      image.alt = event.name;
+      image.loading = "lazy";
+      image.onerror = () => {
+        image.removeAttribute("src");
+        image.classList.add("event-image-placeholder");
+        image.alt = i18n.t("image.noPreview");
+      };
+      imageButton.append(image);
+      card.append(imageButton);
+    } else {
+      const placeholder = makeElement("div", "event-image event-image-placeholder", "◇");
+      placeholder.setAttribute("aria-label", i18n.t("image.noPreview"));
+      card.append(placeholder);
+    }
+
+    const content = makeElement("div", "event-card-content");
+    const top = makeElement("div", "event-card-top");
+    top.append(makeElement("h3", "", event.name));
+    top.append(makeElement(
+      "span",
+      `event-kind${event.is_one_time ? " once" : ""}`,
+      i18n.t(event.is_one_time ? "event.once" : "event.recurring")
+    ));
+    content.append(top);
+
+    const details = makeElement("div", "event-details");
+    const dateText = event.is_one_time
+      ? i18n.t("event.onDate", { date: formatEventDate(event.date) })
+      : event.schedule;
+    details.append(makeElement("span", "", dateText));
+    details.append(makeElement(
+      "span",
+      "",
+      `${event.time}${event.timezone ? ` · ${event.timezone}` : ""} · ${i18n.t("event.alertDetail", { minutes: event.alert_seconds / 60 })}`
+    ));
+    details.append(makeElement(
+      "span",
+      "event-next",
+      i18n.t("event.next", { date: formatNext(event.next_timestamp) })
+    ));
+    content.append(details);
+
+    const actions = makeElement("div", "event-actions");
+    const edit = makeElement("button", "edit-button", i18n.t("dialog.edit"));
+    edit.type = "button";
+    edit.addEventListener("click", () => openEditor(event));
+    const duplicate = makeElement("button", "edit-button", i18n.t("event.duplicate"));
+    duplicate.type = "button";
+    duplicate.addEventListener("click", () => openEditor(event, true));
+    const remove = makeElement("button", "edit-button danger-action", i18n.t("event.deleteQuick"));
+    remove.type = "button";
+    remove.setAttribute("aria-label", `${i18n.t("event.delete")}: ${event.name}`);
+    remove.addEventListener("click", () => deleteEvent(event));
+    actions.append(edit, duplicate, remove);
+    content.append(actions);
+    card.append(content);
+    eventGrid.append(card);
+  }
+}
+
+async function loadEvents() {
+  showNotice("");
+  try {
+    [events, images] = await Promise.all([
+      api("/api/events"),
+      api("/api/images")
+    ]);
+    if (!timezones.length) {
+      try {
+        timezones = await api("/api/timezones");
+        renderTimezoneOptions();
+      } catch (error) {
+        timezones = [];
+        renderTimezoneOptions();
+        showNotice(`${i18n.t("form.timezoneSuggestionsUnavailable")} ${error.message}`, true);
+      }
+    }
+    try {
+      roles = await api("/api/roles");
+    } catch (error) {
+      roles = [];
+      showNotice(`${i18n.t("mention.rolesUnavailable")} ${error.message}`, true);
+    }
+    try {
+      [botSettings, channels] = await Promise.all([
+        api("/api/settings"),
+        api("/api/channels")
+      ]);
+      renderBotSettings();
+    } catch (error) {
+      showNotice(error.message, true);
+    }
+    renderImageOptions();
+    renderMentionOptions(mentionValueInput.value);
+    setMentionValue(mentionValueInput.value);
+    renderEvents();
+  } catch (error) {
+    showNotice(error.message, true);
+  }
+}
+
+function renderTimezoneOptions() {
+  timezoneOptions.replaceChildren();
+  for (const timezone of timezones) {
+    const option = makeElement("option");
+    option.value = timezone;
+    timezoneOptions.append(option);
+  }
+}
+
+function renderBotSettings() {
+  if (!botSettings) return;
+
+  botOutputLanguage.value = botSettings.bot_language || "en";
+  botCommandChannel.replaceChildren();
+  const placeholder = makeElement(
+    "option",
+    "",
+    channels.length ? i18n.t("settings.chooseChannel") : i18n.t("settings.noChannels")
+  );
+  placeholder.value = "";
+  botCommandChannel.append(placeholder);
+
+  for (const channel of channels) {
+    const option = makeElement("option", "", channel.category
+      ? `#${channel.category} / #${channel.name}`
+      : `#${channel.name}`);
+    option.value = channel.id;
+    botCommandChannel.append(option);
+  }
+
+  const configuredChannelId = botSettings.boss_command_channel_id || "";
+  if (configuredChannelId && !channels.some((channel) => channel.id === configuredChannelId)) {
+    const unavailable = makeElement(
+      "option",
+      "",
+      i18n.t("settings.unavailableChannel", { id: configuredChannelId })
+    );
+    unavailable.value = configuredChannelId;
+    unavailable.disabled = true;
+    botCommandChannel.append(unavailable);
+  }
+  botCommandChannel.value = configuredChannelId;
+
+  managerRoleList.replaceChildren();
+  const selectedRoleIds = new Set(botSettings.allowed_boss_manager_role_ids || []);
+  if (!roles.length) {
+    managerRoleList.append(makeElement("div", "role-list-empty", i18n.t("settings.noRoles")));
+    return;
+  }
+
+  for (const role of roles) {
+    const label = makeElement("label", "role-option");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.value = role.id;
+    checkbox.checked = selectedRoleIds.has(role.id);
+    label.append(checkbox, makeElement("span", "", role.name));
+    managerRoleList.append(label);
+  }
+}
+
+function renderImageOptions(selectedPath = "") {
+  const select = document.getElementById("image-select");
+  select.replaceChildren();
+  const empty = makeElement("option", "", i18n.t("image.select"));
+  empty.value = "";
+  select.append(empty);
+  for (const image of images) {
+    const option = makeElement("option", "", image.name);
+    option.value = image.path;
+    select.append(option);
+  }
+  select.value = selectedPath;
+}
+
+function renderMentionOptions(selectedMention = "") {
+  mentionSelect.replaceChildren();
+
+  const placeholder = makeElement("option", "", i18n.t("mention.select"));
+  placeholder.value = "";
+  mentionSelect.append(placeholder);
+
+  const here = makeElement("option", "", i18n.t("mention.here"));
+  here.value = "@here";
+  mentionSelect.append(here);
+
+  const everyone = makeElement("option", "", i18n.t("mention.everyone"));
+  everyone.value = "@everyone";
+  mentionSelect.append(everyone);
+
+  if (roles.length) {
+    const roleGroup = makeElement("optgroup");
+    roleGroup.label = i18n.t("mention.serverRoles");
+    for (const role of roles) {
+      const option = makeElement("option", "", `@${role.name}`);
+      option.value = `<@&${role.id}>`;
+      roleGroup.append(option);
+    }
+    mentionSelect.append(roleGroup);
+  }
+
+  mentionSelect.value = selectedMention;
+}
+
+function setMentionValue(value) {
+  const hasOption = Array.from(mentionSelect.options).some((option) => option.value === value && value);
+  const selectedMention = hasOption ? value : "@here";
+  mentionSelect.value = selectedMention;
+  mentionValueInput.value = selectedMention;
+}
+
+function currentMentionValue() {
+  return mentionSelect.value || "@here";
+}
+
+function isRelativeEventDuration(value) {
+  const prefix = "(?:(?:in|after|within|nach|через|спустя)\\s+|в\\s+течение\\s+)?";
+  const approximation = "(?:(?:about|around|approximately|ca\\.?|etwa|ungefähr|примерно|около|приблизительно)\\s+)?";
+  const units = "(?:weeks?|wks?|w|wochen?|н(?:ед(?:еля|ели|ель|елю)?)?|days?|d|tage?n?|дн?|день|дня|дней|дни|hours?|hrs?|h|stunden?|std|ч|час|часа|часов|часу|часам|minutes?|mins?|m|minuten?|м|мин|минута|минуты|минут|минуту|seconds?|secs?|s|sek|sekunden?|с|сек|секунда|секунды|секунд|секунду)";
+  return new RegExp(`^\\s*${prefix}${approximation}\\d+(?:[.,]\\d+)?\\s*${units}\\.?(?!\\p{L})`, "iu").test(value);
+}
+
+function toggleEventType() {
+  const oneTime = eventForm.elements.namedItem("is_one_time").checked;
+  const relativeDuration = oneTime && isRelativeEventDuration(eventDateInput.value);
+  document.getElementById("schedule-field").hidden = oneTime;
+  document.getElementById("date-field").hidden = !oneTime;
+  eventForm.elements.namedItem("schedule").required = !oneTime;
+  eventDateInput.required = oneTime;
+  eventTimeField.hidden = relativeDuration;
+  eventTimeInput.required = !relativeDuration;
+}
+
+function openEditor(event = null, duplicate = false) {
+  eventForm.reset();
+  clearPastedImage();
+  showEventFormNotice("");
+  eventForm.elements.namedItem("id").value = event && !duplicate ? event.id : "";
+  eventForm.elements.namedItem("name").value = event ? event.name : "";
+  eventForm.elements.namedItem("is_one_time").checked = Boolean(event && event.is_one_time);
+  eventForm.elements.namedItem("schedule").value = event ? (event.schedule || "") : "daily";
+  eventForm.elements.namedItem("date").value = event ? (event.date || "") : "";
+  eventForm.elements.namedItem("time").value = event ? (event.time || "20:00") : "20:00";
+  eventForm.elements.namedItem("timezone").value = event ? (event.timezone || "") : "";
+  eventForm.elements.namedItem("alert_seconds").value = String(event ? (event.alert_seconds || 300) : 300);
+  renderMentionOptions(event ? (event.alert_mention || "@here") : "@here");
+  setMentionValue(event ? (event.alert_mention || "@here") : "@here");
+  eventForm.elements.namedItem("extra_informations").value = event ? (event.extra_informations || "") : "";
+  eventForm.elements.namedItem("image_upload").value = "";
+  const dialogTitle = document.getElementById("dialog-title");
+  dialogTitle.dataset.i18n = duplicate ? "dialog.duplicate" : event ? "dialog.edit" : "dialog.new";
+  dialogTitle.textContent = i18n.t(dialogTitle.dataset.i18n);
+  const saveButton = document.getElementById("save-event");
+  saveButton.dataset.i18n = duplicate ? "dialog.createCopy" : event ? "dialog.saveChanges" : "dialog.save";
+  saveButton.textContent = i18n.t(saveButton.dataset.i18n);
+  document.getElementById("delete-event").hidden = !event || duplicate;
+  renderImageOptions(event ? event.image : "");
+  toggleEventType();
+  eventDialog.showModal();
+}
+
+eventForm.elements.namedItem("is_one_time").addEventListener("change", toggleEventType);
+eventDateInput.addEventListener("input", toggleEventType);
+imageUploadInput.addEventListener("change", clearPastedImage);
+document.getElementById("image-select").addEventListener("change", clearPastedImage);
+eventDialog.addEventListener("paste", (event) => {
+  const imageItem = Array.from(event.clipboardData?.items || [])
+    .find((item) => item.kind === "file" && item.type.startsWith("image/"));
+  const clipboardFile = imageItem?.getAsFile();
+  if (!clipboardFile) return;
+
+  event.preventDefault();
+  clearPastedImage();
+  const extensionByType = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp"
+  };
+  if (!extensionByType[clipboardFile.type]) {
+    showEventFormNotice(i18n.t("server.imageType"));
+    return;
+  }
+  if (clipboardFile.size > 10 * 1024 * 1024) {
+    showEventFormNotice(i18n.t("server.fileTooLarge"));
+    return;
+  }
+
+  const fileName = clipboardFile.name || `clipboard-image${extensionByType[clipboardFile.type]}`;
+  pastedImage = new File([clipboardFile], fileName, { type: clipboardFile.type });
+  imageUploadInput.value = "";
+  document.getElementById("image-select").value = "";
+  imageClipboardStatus.textContent = i18n.t("form.imageClipboardPasted", { filename: fileName });
+  imageClipboardStatus.hidden = false;
+  showEventFormNotice("");
+});
+mentionSelect.addEventListener("change", (event) => {
+  mentionValueInput.value = event.target.value || "@here";
+});
+document.getElementById("new-event").addEventListener("click", () => openEditor());
+document.getElementById("open-bot-settings").addEventListener("click", () => botSettingsDialog.showModal());
+document.getElementById("close-bot-settings").addEventListener("click", () => botSettingsDialog.close());
+botSettingsDialog.addEventListener("click", (event) => {
+  if (event.target === botSettingsDialog) botSettingsDialog.close();
+});
+document.querySelectorAll("[data-create]").forEach((button) => button.addEventListener("click", () => openEditor()));
+document.getElementById("refresh-events").addEventListener("click", loadEvents);
+document.getElementById("download-backup").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const response = await fetch("/api/backup", {
+      headers: { "X-CSRF-Token": csrfToken }
+    });
+    if (response.status === 401) {
+      window.location.assign("/login");
+      throw new Error(i18n.t("error.sessionExpired"));
+    }
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error
+        ? i18n.translateServerMessage(data.error)
+        : i18n.t("error.requestFailed"));
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "raven-timer-backup.zip";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showNotice(i18n.t("backup.downloaded"));
+  } catch (error) {
+    showNotice(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+document.getElementById("restore-backup").addEventListener("click", () => backupUploadInput.click());
+backupUploadInput.addEventListener("change", async () => {
+  const file = backupUploadInput.files[0];
+  if (!file) return;
+  if (file.size > 100 * 1024 * 1024) {
+    showNotice(i18n.t("server.backupTooLarge"), true);
+    backupUploadInput.value = "";
+    return;
+  }
+  if (!window.confirm(i18n.t("backup.confirmRestore"))) {
+    backupUploadInput.value = "";
+    return;
+  }
+
+  const button = document.getElementById("restore-backup");
+  button.disabled = true;
+  try {
+    const formData = new FormData();
+    formData.set("backup", file);
+    await api("/api/backup", { method: "POST", body: formData });
+    await loadEvents();
+    showNotice(i18n.t("backup.restored"));
+  } catch (error) {
+    showNotice(error.message, true);
+  } finally {
+    button.disabled = false;
+    backupUploadInput.value = "";
+  }
+});
+document.getElementById("close-dialog").addEventListener("click", () => eventDialog.close());
+document.getElementById("cancel-dialog").addEventListener("click", () => eventDialog.close());
+document.getElementById("close-image-dialog").addEventListener("click", () => imageDialog.close());
+imageDialog.addEventListener("click", (event) => {
+  if (event.target === imageDialog) imageDialog.close();
+});
+imageDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  imageDialog.close();
+});
+imageDialog.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    imageDialog.close();
+  }
+});
+imageDialog.addEventListener("close", () => {
+  fullEventImage.removeAttribute("src");
+});
+window.addEventListener("admin-language-change", () => {
+  renderEvents();
+  renderImageOptions(document.getElementById("image-select").value);
+  renderMentionOptions(mentionValueInput.value);
+  setMentionValue(mentionValueInput.value);
+  renderBotSettings();
+});
+
+botSettingsForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = document.getElementById("save-bot-settings");
+  button.disabled = true;
+  const roleIds = Array.from(managerRoleList.querySelectorAll("input:checked"))
+    .map((checkbox) => checkbox.value);
+  try {
+    await api("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        boss_command_channel_id: botCommandChannel.value,
+        allowed_boss_manager_role_ids: roleIds,
+        bot_language: botOutputLanguage.value
+      })
+    });
+    botSettingsDialog.close();
+    await loadEvents();
+    showNotice(i18n.t("settings.saved"));
+  } catch (error) {
+    showNotice(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+eventForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const button = document.getElementById("save-event");
+  button.disabled = true;
+  try {
+    mentionValueInput.value = currentMentionValue();
+    const formData = new FormData(eventForm);
+    if (pastedImage) {
+      formData.set("image_upload", pastedImage, pastedImage.name);
+    }
+    const saved = await api("/api/events", { method: "POST", body: formData });
+    eventDialog.close();
+    showNotice(i18n.t("notice.saved", { name: saved.name }));
+    await loadEvents();
+  } catch (error) {
+    showEventFormNotice(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+async function deleteEvent(event, closeDialog = false) {
+  if (!event || !window.confirm(i18n.t("confirm.delete", { name: event.name }))) return;
+  try {
+    await api(`/api/events/${encodeURIComponent(event.id)}`, { method: "DELETE" });
+    if (closeDialog) eventDialog.close();
+    showNotice(i18n.t("notice.deleted", { name: event.name }));
+    await loadEvents();
+  } catch (error) {
+    if (closeDialog) showEventFormNotice(error.message);
+    else showNotice(error.message, true);
+  }
+}
+
+document.getElementById("delete-event").addEventListener("click", async () => {
+  const eventId = eventForm.elements.namedItem("id").value;
+  const event = events.find((item) => item.id === eventId);
+  await deleteEvent(event, true);
+});
+
+loadEvents();

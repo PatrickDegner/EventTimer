@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="document.adminTitle">Boss Admin</title>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='Timerchen.png', v='1') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='admin.css', v='14') }}">
+  <script defer src="{{ url_for('static', filename='admin-i18n.js', v='20') }}"></script>
+  <script defer src="{{ url_for('static', filename='admin.js', v='21') }}"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/">
+        <span class="brand-mark"><img src="{{ url_for('static', filename='Timerchen.png') }}" alt=""></span>
+        <span><strong>Raven Timer</strong><small data-i18n="brand.admin">ADMIN-BEREICH</small></span>
+      </a>
+      <div class="account">
+        <button id="open-bot-settings" class="button quiet settings-trigger" type="button" aria-label="Einstellungen" data-i18n-aria-label="settings.open">
+          <span aria-hidden="true">⚙</span>
+          <span data-i18n="settings.open">Einstellungen</span>
+        </button>
+        <label class="language-control">
+          <span class="visually-hidden" data-i18n="language.label">Sprache</span>
+          <select data-language-selector aria-label="Sprache" data-i18n-aria-label="language.label">
+            <option value="de">Deutsch</option>
+            <option value="en">English</option>
+            <option value="ru">Русский</option>
+          </select>
+        </label>
+        <span>{{ user_name }}</span>
+        <form method="post" action="{{ url_for('logout') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="button quiet" type="submit" data-i18n="account.logout">Abmelden</button>
+        </form>
+      </div>
+    </header>
+
+    <main class="page-content">
+      <section class="page-heading">
+        <div>
+          <p class="eyebrow" data-i18n="page.eyebrow">EVENT-VERWALTUNG</p>
+          <h1 data-i18n="page.title">Boss-Zeitplan</h1>
+          <p class="muted" data-i18n="page.description">Events werden nach ihrem nächsten geplanten Termin angezeigt.</p>
+        </div>
+        <button id="new-event" class="button primary" type="button" data-i18n="event.create">+ Event erstellen</button>
+      </section>
+
+      <div id="notice" class="notice" hidden></div>
+      <section class="summary-row">
+        <div class="summary-card"><span class="summary-label" data-i18n="summary.total">EVENTS GESAMT</span><strong id="event-count">--</strong></div>
+        <div class="summary-card"><span class="summary-label" data-i18n="summary.next">NÄCHSTES EVENT</span><strong id="next-event" data-i18n="status.loading">Lädt...</strong></div>
+        <div class="summary-card"><span class="summary-label" data-i18n="summary.status">STATUS</span><strong class="status-live"><i></i><span data-i18n="status.connected">Verbunden</span></strong></div>
+      </section>
+
+      <section class="events-section">
+        <div class="section-heading">
+          <div><h2 data-i18n="events.heading">Deine Events</h2><p class="muted" data-i18n="events.updated">Änderungen werden sofort vom laufenden Bot übernommen.</p></div>
+          <button id="refresh-events" class="button quiet" type="button" data-i18n="action.refresh">Aktualisieren</button>
+        </div>
+        <div id="events" class="event-grid" aria-live="polite"></div>
+        <div id="empty-state" class="empty-state" hidden>
+          <div class="empty-icon">+</div>
+          <h3 data-i18n="events.emptyTitle">Noch keine Events</h3>
+          <p data-i18n="events.emptyDescription">Erstelle dein erstes geplantes Boss-Event.</p>
+          <button class="button primary" type="button" data-create data-i18n="event.create">Event erstellen</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="bot-settings-dialog" class="settings-dialog" aria-labelledby="bot-settings-title">
+    <div class="settings-dialog-content">
+      <div class="dialog-heading">
+        <div>
+          <p class="eyebrow" data-i18n="settings.eyebrow">BOT-KONFIGURATION</p>
+          <h2 id="bot-settings-title" data-i18n="settings.title">Bot-Einstellungen</h2>
+          <p class="muted" data-i18n="settings.description">Channel, erlaubte Rollen und Sprache der Discord-Bot-Nachrichten konfigurieren.</p>
+        </div>
+        <button id="close-bot-settings" class="icon-button" type="button" aria-label="Schließen" data-i18n-aria-label="action.close">×</button>
+      </div>
+      <form id="bot-settings-form">
+        <div class="form-grid">
+          <label class="field"><span data-i18n="settings.channel">Bot-Channel</span>
+            <select id="bot-command-channel" required></select>
+            <small data-i18n="settings.channelHelp">Der Bot benötigt Zugriff zum Anzeigen, Senden und Lesen des Nachrichtenverlaufs.</small>
+          </label>
+          <label class="field"><span data-i18n="settings.outputLanguage">Sprache der Discord-Ausgaben</span>
+            <select id="bot-output-language">
+              <option value="de">Deutsch</option>
+              <option value="en">English</option>
+              <option value="ru">Русский</option>
+            </select>
+            <small data-i18n="settings.outputLanguageHelp">Legt die Sprache für Bot-Nachrichten und Befehlsantworten in Discord fest.</small>
+          </label>
+          <fieldset class="field settings-role-field">
+            <legend data-i18n="settings.roles">Erlaubte Rollen</legend>
+            <div id="manager-roles" class="role-list" aria-live="polite"></div>
+            <small data-i18n="settings.rolesHelp">Mitglieder mit mindestens einer ausgewählten Rolle dürfen Verwaltungsbefehle verwenden. @everyone ist ausgeschlossen.</small>
+          </fieldset>
+        </div>
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button id="save-bot-settings" class="button primary" type="submit" data-i18n="settings.save">Einstellungen speichern</button>
+        </div>
+      </form>
+      <section class="backup-settings" aria-labelledby="backup-settings-title">
+        <div>
+          <h3 id="backup-settings-title" data-i18n="backup.heading">Backup</h3>
+          <p class="muted" data-i18n="backup.description">Enthält Events, Einstellungen und verwendete Bilder. Wiederherstellen ersetzt die aktuellen Daten.</p>
+        </div>
+        <div class="backup-controls">
+          <button id="download-backup" class="button quiet" type="button" data-i18n="backup.download">Backup herunterladen</button>
+          <button id="restore-backup" class="button quiet" type="button" data-i18n="backup.restore">Backup wiederherstellen</button>
+          <input id="backup-upload" type="file" accept=".zip,application/zip" hidden>
+        </div>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="event-dialog" class="event-dialog" aria-labelledby="dialog-title">
+    <form id="event-form" enctype="multipart/form-data">
+      <div class="dialog-heading">
+        <div><p class="eyebrow" data-i18n="dialog.eyebrow">EVENT-DETAILS</p><h2 id="dialog-title">Neues Event</h2></div>
+        <button id="close-dialog" class="icon-button" type="button" aria-label="Schließen" data-i18n-aria-label="action.close">×</button>
+      </div>
+      <input type="hidden" name="id">
+      <div class="form-grid">
+        <div class="field full">
+          <div class="field-label-row">
+            <label for="event-name" data-i18n="form.name">Event-Name</label>
+            <span class="field-help-wrap">
+              <button class="field-help" type="button" aria-label="Hilfe zu diesem Feld" data-i18n-aria-label="tooltip.help" aria-describedby="tip-name">?</button>
+              <span id="tip-name" class="field-tooltip" role="tooltip" data-i18n="tip.name">Zum Beispiel „Abyss“ oder „Main Boss“.</span>
+            </span>
+          </div>
+          <input id="event-name" name="name" maxlength="100" placeholder="z. B. Main Boss Chain" data-i18n-placeholder="form.namePlaceholder" required>
+        </div>
+
+        <label class="toggle-field full">
+          <input name="is_one_time" type="checkbox">
+          <span class="toggle"></span>
+          <span><strong data-i18n="form.oneTime">Einmaliges Event</strong><small data-i18n="form.oneTimeHelp">Aktiviere dies für einen einzelnen Termin ohne Wiederholung.</small></span>
+        </label>
+
+        <div id="schedule-field" class="field full">
+          <div class="field-label-row">
+            <label for="event-schedule" data-i18n="form.schedule">Wiederholung</label>
+            <span class="field-help-wrap">
+              <button class="field-help" type="button" aria-label="Hilfe zu diesem Feld" data-i18n-aria-label="tooltip.help" aria-describedby="tip-schedule">?</button>
+              <span id="tip-schedule" class="field-tooltip" role="tooltip" data-i18n="tip.schedule">daily, weekdays, weekends, Saturday oder 15th.</span>
+            </span>
+          </div>
+          <input id="event-schedule" name="schedule" maxlength="100" placeholder="daily, Saturday, weekdays oder 15th" data-i18n-placeholder="form.schedulePlaceholder" required>
+          <small data-i18n="form.scheduleHelp">Beispiele: daily, weekends, Tuesday and Saturday, every 15th, every 2 weeks on Saturday.</small>
+        </div>
+        <div id="date-field" class="field full" hidden>
+          <div class="field-label-row">
+            <label for="event-date" data-i18n="form.date">Datum</label>
+            <span class="field-help-wrap">
+              <button class="field-help" type="button" aria-label="Hilfe zu diesem Feld" data-i18n-aria-label="tooltip.help" aria-describedby="tip-date">?</button>
+              <span id="tip-date" class="field-tooltip" role="tooltip" data-i18n="tip.date">Unterstützt YYYY-MM-DD, DD.MM.YYYY, DD/MM/YYYY, today und tomorrow.</span>
+            </span>
+          </div>
+          <input id="event-date" name="date" type="text" maxlength="100" placeholder="YYYY-MM-DD oder 15h 26min" data-i18n-placeholder="form.datePlaceholder">
+          <small data-i18n="form.dateHelp">Oder eine Dauer eingeben; Datum und Uhrzeit werden automatisch berechnet.</small>
+        </div>
+
+        <div id="time-field" class="field">
+          <div class="field-label-row">
+            <label for="event-time" data-i18n="form.time">Uhrzeit</label>
+            <span class="field-help-wrap">
+              <button class="field-help" type="button" aria-label="Hilfe zu diesem Feld" data-i18n-aria-label="tooltip.help" aria-describedby="tip-time">?</button>
+              <span id="tip-time" class="field-tooltip" role="tooltip" data-i18n="tip.time">24-Stunden-Format HH:MM, zum Beispiel 20:00.</span>
+            </span>
+          </div>
+          <input id="event-time" name="time" type="time" required>
+        </div>
+        <div class="field">
+          <div class="field-label-row">
+            <label for="event-timezone" data-i18n="form.timezone">Zeitzone</label>
+            <span class="field-help-wrap">
+              <button class="field-help" type="button" aria-label="Hilfe zu diesem Feld" data-i18n-aria-label="tooltip.help" aria-describedby="tip-timezone">?</button>
+              <span id="tip-timezone" class="field-tooltip" role="tooltip" data-i18n="tip.timezone">IANA-Zeitzonen, zum Beispiel Europe/Berlin oder America/New_York.</span>
+            </span>
+          </div>
+          <input id="event-timezone" name="timezone" list="timezone-options" maxlength="80" placeholder="Europe/Berlin" data-i18n-placeholder="form.timezonePlaceholder" autocomplete="off">
+          <datalist id="timezone-options"></datalist>
+          <small data-i18n="form.timezoneHelp">Leer lassen, um die konfigurierte Bot-Zeitzone zu verwenden.</small>
+        </div>
+        <div class="field">
+          <div class="field-label-row">
+            <label for="alert-seconds" data-i18n="form.alert">Vorwarnung</label>
+            <span class="field-help-wrap">
+              <button class="field-help" type="button" aria-label="Hilfe zu diesem Feld" data-i18n-aria-label="tooltip.help" aria-describedby="tip-alert">?</button>
+              <span id="tip-alert" class="field-tooltip" role="tooltip" data-i18n="tip.alert">Wähle eine Vorwarnung zwischen 1 und 60 Minuten.</span>
+            </span>
+          </div>
+          <select id="alert-seconds" name="alert_seconds">
+            <option value="60" data-i18n="alert.1">1 Minute</option>
+            <option value="300" data-i18n="alert.5">5 Minuten</option>
+            <option value="600" data-i18n="alert.10">10 Minuten</option>
+            <option value="900" data-i18n="alert.15">15 Minuten</option>
+            <option value="1800" data-i18n="alert.30">30 Minuten</option>
+            <option value="3600" data-i18n="alert.60">60 Minuten</option>
+          </select>
+        </div>
+        <div class="field">
+          <div class="field-label-row">
+            <label for="mention-select" data-i18n="form.mention">Discord-Erwähnung</label>
+            <span class="field-help-wrap">
+              <button class="field-help" type="button" aria-label="Hilfe zu diesem Feld" data-i18n-aria-label="tooltip.help" aria-describedby="tip-mention">?</button>
+              <span id="tip-mention" class="field-tooltip" role="tooltip" data-i18n="tip.mention">Wähle @here, @everyone oder eine Serverrolle.</span>
+            </span>
+          </div>
+          <select id="mention-select" aria-label="Serverrolle oder Erwähnung wählen" data-i18n-aria-label="form.mentionSelect">
+            <option value="" data-i18n="mention.select">Serverrolle oder Erwähnung wählen</option>
+          </select>
+          <input id="mention-value" type="hidden" name="alert_mention">
+        </div>
+        <div class="field full">
+          <div class="field-label-row">
+            <label for="image-select" data-i18n="form.image">Event-Bild</label>
+            <span class="field-help-wrap">
+              <button class="field-help" type="button" aria-label="Hilfe zu diesem Feld" data-i18n-aria-label="tooltip.help" aria-describedby="tip-image">?</button>
+              <span id="tip-image" class="field-tooltip" role="tooltip" data-i18n="tip.image">Wähle ein vorhandenes Bild oder lade JPG, PNG oder WebP bis 10 MB hoch.</span>
+            </span>
+          </div>
+          <select id="image-select" name="image"></select>
+          <small data-i18n="form.imageHelp">Wähle ein Bild aus, lade eines hoch oder füge es mit Strg+V aus der Zwischenablage ein.</small>
+          <input id="image-upload" name="image_upload" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
+          <small id="image-clipboard-status" role="status" aria-live="polite" hidden></small>
+        </div>
+        <div class="field full">
+          <div class="field-label-row">
+            <label for="extra-informations" data-i18n="form.extra">Zusatzinformationen</label>
+            <span class="field-help-wrap">
+              <button class="field-help" type="button" aria-label="Hilfe zu diesem Feld" data-i18n-aria-label="tooltip.help" aria-describedby="tip-extra">?</button>
+              <span id="tip-extra" class="field-tooltip" role="tooltip" data-i18n="tip.extra">Optionaler Text unter der Event-Nachricht, maximal 1500 Zeichen.</span>
+            </span>
+          </div>
+          <textarea id="extra-informations" name="extra_informations" rows="3" maxlength="1500" placeholder="Optionale Hinweise in der Discord-Nachricht" data-i18n-placeholder="form.extraPlaceholder"></textarea>
+        </div>
+      </div>
+      <div id="event-form-notice" class="notice error" role="alert" aria-live="assertive" hidden></div>
+      <div class="dialog-actions">
+        <button id="delete-event" class="button danger" type="button" hidden data-i18n="event.delete">Event löschen</button>
+        <span class="spacer"></span>
+        <button id="cancel-dialog" class="button quiet" type="button" data-i18n="action.cancel">Abbrechen</button>
+        <button id="save-event" class="button primary" type="submit">Event speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="image-dialog" class="image-dialog" aria-label="Event-Bild in Vollbild" data-i18n-aria-label="image.fullscreenLabel">
+    <button id="close-image-dialog" class="icon-button image-close" type="button" aria-label="Schließen" data-i18n-aria-label="action.close">×</button>
+    <img id="full-event-image" alt="">
+  </dialog>
+
+  <input id="csrf-token" type="hidden" value="{{ csrf_token }}">
+</body>
+</html>

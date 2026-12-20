@@ -1,0 +1,6 @@
+discord.py
+Pillow
+python-dotenv
+tzdata
+Flask>=3.0,<4.0
+pytest

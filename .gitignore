@@ -1,0 +1,80 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Unit test / coverage
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+.pytest_cache/
+.pytest_tmp/
+.pytest_*/
+nosetests.xml
+coverage.xml
+
+# Virtual environments
+venv/
+env/
+.venv/
+
+# dotenv
+.env
+.env.*
+!.env.example
+
+# IDEs and editors
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Local test images
+tests/images/
+
+# jsons
+# data/events.json
+# data/timers.json
+data/bot_settings.json
+
+# Python virtualenv and packaging
+pip-wheel-metadata/
+__pypackages__/
+.env
+.env.local
+__pycache__/
+*.pyc
+.DS_Store

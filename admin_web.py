@@ -1,0 +1,413 @@
+import asyncio
+import hmac
+import inspect
+import io
+import secrets
+import threading
+import time
+from concurrent.futures import TimeoutError as FutureTimeoutError
+from datetime import timedelta
+from functools import wraps
+from pathlib import Path
+from urllib.parse import quote, urlencode
+
+from flask import (
+    Flask,
+    abort,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    session,
+    url_for,
+)
+from werkzeug.serving import make_server
+
+
+DISCORD_AUTHORIZE_URL = "https://discord.com/oauth2/authorize"
+MAX_BACKUP_ARCHIVE_BYTES = 100 * 1024 * 1024
+
+
+class DiscordOAuthError(Exception):
+    pass
+
+
+def create_admin_app(
+    controller,
+    client_id: str,
+    redirect_uri: str,
+    secret_key: str | None = None,
+) -> Flask:
+    app = Flask(__name__, template_folder="templates", static_folder="static", static_url_path="/assets")
+    app.secret_key = secret_key or secrets.token_bytes(32)
+    app.config.update(
+        MAX_CONTENT_LENGTH=MAX_BACKUP_ARCHIVE_BYTES + 1024 * 1024,
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=redirect_uri.startswith("https://"),
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=4),
+        SESSION_REFRESH_EACH_REQUEST=False,
+    )
+
+    @app.before_request
+    def limit_request_body():
+        limit = (
+            MAX_BACKUP_ARCHIVE_BYTES + 1024 * 1024
+            if request.endpoint == "restore_backup"
+            else 11 * 1024 * 1024
+        )
+        if request.content_length is not None and request.content_length > limit:
+            abort(413)
+
+    @app.after_request
+    def add_security_headers(response):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' data:; style-src 'self'; "
+            "script-src 'self'; object-src 'none'; base-uri 'self'; "
+            "form-action 'self'; frame-ancestors 'none'"
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    def csrf_token() -> str:
+        token = session.get("_csrf_token")
+        if token is None:
+            token = secrets.token_urlsafe(32)
+            session["_csrf_token"] = token
+        return token
+
+    def csrf_is_valid() -> bool:
+        expected = session.get("_csrf_token", "")
+        supplied = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token", "")
+        return bool(expected) and hmac.compare_digest(
+            str(expected).encode("utf-8"), str(supplied).encode("utf-8")
+        )
+
+    def has_web_access() -> bool:
+        user = session.get("discord_user")
+        if not isinstance(user, dict) or not user.get("id"):
+            return False
+        last_check = session.get("_discord_role_checked_at", 0)
+        if time.time() - last_check < 60:
+            return True
+        if not controller.dispatch(
+            controller.cog.admin_user_has_access, str(user["id"])
+        ):
+            return False
+        session["_discord_role_checked_at"] = time.time()
+        return True
+
+    def login_required(json_response: bool = False):
+        def decorate(view):
+            @wraps(view)
+            def wrapped(*args, **kwargs):
+                had_session = bool(session.get("discord_user"))
+                try:
+                    authorized = has_web_access()
+                except DiscordOAuthError as exc:
+                    return handle_oauth_error(exc, json_response)
+                if not authorized:
+                    session.clear()
+                    if json_response:
+                        status = 403 if had_session else 401
+                        message = (
+                            "Dein Discord-Konto hat keine Berechtigung für diese Website."
+                            if had_session
+                            else "Bitte melde dich mit Discord an."
+                        )
+                        return jsonify(error=message), status
+                    return redirect(url_for("login", denied=1 if had_session else None))
+                return view(*args, **kwargs)
+
+            return wrapped
+
+        return decorate
+
+    def require_csrf():
+        if not csrf_is_valid():
+            return jsonify(error="Das Formular ist abgelaufen. Lade die Seite neu und versuche es erneut."), 400
+        return None
+
+    def render_login(error: str | None = None, status: int = 200):
+        if error is None and request.args.get("denied"):
+            error = "Dein Discord-Konto hat keine passende Rolle auf dem konfigurierten Server."
+        return render_template(
+            "login.html",
+            login_url=url_for("discord_login"),
+            error=error,
+        ), status
+
+    def handle_oauth_error(error: DiscordOAuthError, json_response: bool = False):
+        app.logger.warning("Discord OAuth operation failed: %s", error)
+        if json_response:
+            return jsonify(error="Die Discord-Berechtigung konnte gerade nicht geprüft werden."), 503
+        return render_login(
+            "Die Discord-Anmeldung ist momentan nicht verfügbar. Bitte versuche es erneut.",
+            503,
+        )
+
+    @app.get("/login")
+    def login():
+        return render_login()
+
+    @app.get("/login/discord")
+    def discord_login():
+        state = secrets.token_urlsafe(32)
+        session["oauth_state"] = state
+        query = urlencode({
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": "identify",
+            "state": state,
+        })
+        return redirect(f"{DISCORD_AUTHORIZE_URL}?{query}")
+
+    @app.get("/oauth/callback")
+    def oauth_callback():
+        expected_state = session.pop("oauth_state", None)
+        returned_state = request.args.get("state", "")
+        if (
+            not expected_state
+            or not returned_state
+            or not hmac.compare_digest(expected_state, returned_state)
+            or request.args.get("iss") != "https://discord.com"
+        ):
+            return render_login("Discord-Anmeldung fehlgeschlagen. Bitte starte sie erneut.", 400)
+
+        if request.args.get("error"):
+            return render_login("Discord-Anmeldung wurde abgebrochen.", 401)
+
+        code = request.args.get("code", "")
+        if not code:
+            return render_login("Discord hat keinen Anmeldecode zurückgegeben.", 400)
+
+        try:
+            user = controller.dispatch(
+                controller.cog.admin_authenticate_discord,
+                code,
+            )
+        except DiscordOAuthError as exc:
+            return handle_oauth_error(exc)
+        if not user:
+            return render_login(
+                "Dein Discord-Konto hat keine passende Rolle auf dem konfigurierten Server.",
+                403,
+            )
+
+        session.clear()
+        session["discord_user"] = {
+            "id": str(user["id"]),
+            "name": str(user["name"]),
+        }
+        session["_discord_role_checked_at"] = time.time()
+        session.permanent = True
+        csrf_token()
+        return redirect(url_for("index"))
+
+    @app.post("/logout")
+    @login_required()
+    def logout():
+        invalid = require_csrf()
+        if invalid:
+            return invalid
+        session.clear()
+        return redirect(url_for("login"))
+
+    @app.get("/")
+    @login_required()
+    def index():
+        user = session["discord_user"]
+        return render_template(
+            "admin.html",
+            csrf_token=csrf_token(),
+            user_name=user["name"],
+        )
+
+    @app.get("/api/events")
+    @login_required(json_response=True)
+    def list_events():
+        events = controller.dispatch(controller.cog.admin_list_events)
+        for event in events:
+            image = event.get("image")
+            event["image_url"] = f"/images/{quote(image, safe='')}" if image else None
+        return jsonify(events)
+
+    @app.get("/api/images")
+    @login_required(json_response=True)
+    def list_images():
+        return jsonify(controller.dispatch(controller.cog.admin_list_images))
+
+    @app.get("/api/roles")
+    @login_required(json_response=True)
+    def list_roles():
+        return jsonify(controller.dispatch(controller.cog.admin_list_roles))
+
+    @app.get("/api/timezones")
+    @login_required(json_response=True)
+    def list_timezones():
+        return jsonify(controller.dispatch(controller.cog.admin_list_timezones))
+
+    @app.get("/api/channels")
+    @login_required(json_response=True)
+    def list_channels():
+        return jsonify(controller.dispatch(controller.cog.admin_list_text_channels))
+
+    @app.get("/api/settings")
+    @login_required(json_response=True)
+    def get_bot_settings():
+        return jsonify(controller.dispatch(controller.cog.admin_get_bot_settings))
+
+    @app.post("/api/settings")
+    @login_required(json_response=True)
+    def save_bot_settings():
+        invalid = require_csrf()
+        if invalid:
+            return invalid
+        settings = request.get_json(silent=True)
+        return jsonify(controller.dispatch(
+            controller.cog.admin_update_bot_settings,
+            settings,
+        ))
+
+    @app.post("/api/events")
+    @login_required(json_response=True)
+    def save_event():
+        invalid = require_csrf()
+        if invalid:
+            return invalid
+
+        upload = request.files.get("image_upload")
+        upload_bytes = upload.read() if upload and upload.filename else None
+        upload_name = upload.filename if upload_bytes else None
+        event = controller.dispatch(
+            controller.cog.admin_save_event,
+            request.form.to_dict(),
+            upload_bytes,
+            upload_name,
+        )
+        return jsonify(event)
+
+    @app.delete("/api/events/<event_id>")
+    @login_required(json_response=True)
+    def delete_event(event_id):
+        invalid = require_csrf()
+        if invalid:
+            return invalid
+        controller.dispatch(controller.cog.admin_delete_event, event_id)
+        return jsonify(ok=True)
+
+    @app.get("/api/backup")
+    @login_required(json_response=True)
+    def download_backup():
+        backup = controller.dispatch(controller.cog.admin_export_backup)
+        return send_file(
+            io.BytesIO(backup),
+            mimetype="application/zip",
+            as_attachment=True,
+            download_name="raven-timer-backup.zip",
+        )
+
+    @app.post("/api/backup")
+    @login_required(json_response=True)
+    def restore_backup():
+        invalid = require_csrf()
+        if invalid:
+            return invalid
+
+        upload = request.files.get("backup")
+        if upload is None or not upload.filename:
+            raise ValueError("Wähle eine Backup-Datei aus.")
+        backup = upload.stream.read(MAX_BACKUP_ARCHIVE_BYTES + 1)
+        if len(backup) > MAX_BACKUP_ARCHIVE_BYTES:
+            abort(413)
+
+        result = controller.dispatch(controller.cog.admin_import_backup, backup)
+        return jsonify(ok=True, **result)
+
+    @app.get("/images/<path:image_path>")
+    @login_required(json_response=True)
+    def event_image(image_path):
+        path = controller.dispatch(controller.cog.admin_resolve_image, image_path)
+        if path is None:
+            abort(404)
+        return send_file(path, conditional=True)
+
+    @app.errorhandler(FutureTimeoutError)
+    def bot_unavailable(_error):
+        return jsonify(error="Der Bot hat nicht rechtzeitig geantwortet. Bitte versuche es erneut."), 503
+
+    @app.errorhandler(DiscordOAuthError)
+    def discord_api_unavailable(error):
+        app.logger.warning("Discord API operation failed: %s", error)
+        return jsonify(error="Discord-Serverinformationen konnten nicht geladen werden."), 503
+
+    @app.errorhandler(413)
+    def upload_too_large(_error):
+        if request.endpoint == "restore_backup":
+            return jsonify(error="Das Backup darf höchstens 100 MB groß sein."), 413
+        return jsonify(error="Das Bild darf höchstens 10 MB groß sein."), 413
+
+    @app.errorhandler(ValueError)
+    def invalid_request(error):
+        return jsonify(error=str(error)), 400
+
+    @app.errorhandler(KeyError)
+    def missing_event(error):
+        return jsonify(error=str(error).strip("'")), 404
+
+    return app
+
+
+class AdminWebServer:
+    def __init__(self, cog, client_id: str, redirect_uri: str, host: str, port: int):
+        self.cog = cog
+        self.client_id = client_id
+        self.redirect_uri = redirect_uri
+        self.host = host
+        self.port = port
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.server = None
+        self.thread: threading.Thread | None = None
+
+    def dispatch(self, callback, *args):
+        if self.loop is None or self.loop.is_closed():
+            raise RuntimeError("The Discord bot event loop is not available.")
+
+        async def invoke():
+            result = callback(*args)
+            if inspect.isawaitable(result):
+                return await result
+            return result
+
+        future = asyncio.run_coroutine_threadsafe(invoke(), self.loop)
+        return future.result(timeout=30)
+
+    def start(self, loop: asyncio.AbstractEventLoop):
+        if self.server is not None:
+            return
+        self.loop = loop
+        app = create_admin_app(self, self.client_id, self.redirect_uri)
+        self.server = make_server(self.host, self.port, app, threaded=True)
+        self.thread = threading.Thread(
+            target=self.server.serve_forever,
+            name="boss-admin-web",
+            daemon=True,
+        )
+        self.thread.start()
+        print(f"Boss admin website listening at http://{self.host}:{self.port}")
+
+    def stop(self):
+        if self.server is None:
+            return
+        self.server.shutdown()
+        self.server.server_close()
+        if self.thread is not None:
+            self.thread.join(timeout=5)
+        self.server = None
+        self.thread = None
+        self.loop = None

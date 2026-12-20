@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="document.loginTitle">Boss-Admin - Discord-Anmeldung</title>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='Timerchen.png', v='1') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='admin.css', v='12') }}">
+  <script defer src="{{ url_for('static', filename='admin-i18n.js', v='18') }}"></script>
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <label class="language-control login-language">
+      <span class="visually-hidden" data-i18n="language.label">Sprache</span>
+      <select data-language-selector aria-label="Sprache" data-i18n-aria-label="language.label">
+        <option value="de">Deutsch</option>
+        <option value="en">English</option>
+        <option value="ru">Русский</option>
+      </select>
+    </label>
+    <div class="brand-mark"><img src="{{ url_for('static', filename='Timerchen.png') }}" alt=""></div>
+    <p class="eyebrow" data-i18n="brand.name">DISCORD RAVEN TIMER</p>
+    <h1 data-i18n="login.title">Boss-Admin</h1>
+    <p class="muted" data-i18n="login.description">Melde dich mit deinem Discord-Konto an, um geplante Events zu verwalten.</p>
+    {% if error %}<div class="notice error server-message">{{ error }}</div>{% endif %}
+    <a class="button primary full-width discord-login" href="{{ login_url }}" data-i18n="login.discord">Mit Discord anmelden</a>
+  </main>
+</body>
+</html>
