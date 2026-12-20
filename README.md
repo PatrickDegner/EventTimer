@@ -20,13 +20,27 @@ EventTimer helps Discord communities keep track of boss timers, game events, and
 
 - Recurring events by weekday, daily, monthly, or every two weeks.
 - One-time events with timezone-aware dates and times.
+- Skip the next occurrence of a recurring event without deleting its schedule.
 - Configurable alert lead time, mention, and event details.
 - Flask-based admin dashboard for event, channel, and access configuration.
 - Discord OAuth sign-in with an owner-managed allowlist of Discord user IDs.
 - Discord usernames fetched automatically, with an editable label as a fallback.
 - Event image uploads, clipboard paste, and a reusable image library.
 - JSON-based local persistence; no database service required.
-- English and German interface text.
+- English, German, and Russian interface text.
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/admin-dashboard.png" alt="EventTimer dashboard showing recurring and one-time events with outlined actions" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/event-editor.png" alt="EventTimer event editor" width="49%">
+  <img src="docs/screenshots/bot-settings.png" alt="EventTimer bot settings and website access management" width="49%">
+</p>
+
+<p align="center"><em>Screenshots use sample events and account data.</em></p>
 
 ## How it fits together
 

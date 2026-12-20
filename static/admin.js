@@ -170,11 +170,19 @@ function renderEvents() {
     const duplicate = makeElement("button", "edit-button", i18n.t("event.duplicate"));
     duplicate.type = "button";
     duplicate.addEventListener("click", () => openEditor(event, true));
+    actions.append(edit, duplicate);
+    if (!event.is_one_time && Number.isFinite(event.next_timestamp)) {
+      const skip = makeElement("button", "edit-button skip-action", i18n.t("event.skip"));
+      skip.type = "button";
+      skip.setAttribute("aria-label", `${i18n.t("event.skip")}: ${event.name}`);
+      skip.addEventListener("click", () => skipEvent(event, skip));
+      actions.append(skip);
+    }
     const remove = makeElement("button", "edit-button danger-action", i18n.t("event.deleteQuick"));
     remove.type = "button";
     remove.setAttribute("aria-label", `${i18n.t("event.delete")}: ${event.name}`);
     remove.addEventListener("click", () => deleteEvent(event));
-    actions.append(edit, duplicate, remove);
+    actions.append(remove);
     content.append(actions);
     card.append(content);
     eventGrid.append(card);
@@ -649,6 +657,24 @@ async function deleteEvent(event, closeDialog = false) {
   } catch (error) {
     if (closeDialog) showEventFormNotice(error.message);
     else showNotice(error.message, true);
+  }
+}
+
+async function skipEvent(event, button) {
+  if (!event || !window.confirm(i18n.t("confirm.skip", { name: event.name }))) return;
+  button.disabled = true;
+  try {
+    const result = await api(`/api/events/${encodeURIComponent(event.id)}/skip`, { method: "POST" });
+    events = events.map((item) => item.id === event.id ? result.event : item);
+    renderEvents();
+    showNotice(i18n.t("notice.skipped", {
+      name: event.name,
+      next: formatNext(result.next_timestamp)
+    }));
+  } catch (error) {
+    showNotice(error.message, true);
+  } finally {
+    button.disabled = false;
   }
 }
 
