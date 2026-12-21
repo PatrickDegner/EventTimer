@@ -129,6 +129,8 @@ The primary administrator signs in and can add or remove other Discord user IDs 
 
 Website access is based on the exact allowlisted Discord user IDs, not Discord server roles. The primary administrator alone can manage this allowlist; other allowed users can manage the rest of the dashboard. Slash-command manager roles are configured separately and do not grant website access.
 
+If Discord returns a channel type the installed discord.py version does not recognize, the dashboard uses the bot's cached text channels instead. The cache may briefly lag behind server changes; the bot logs when this fallback is used.
+
 ### Exposing the website
 
 Keep the web port bound to localhost and expose it through an HTTPS reverse proxy or tunnel. For a temporary Cloudflare Quick Tunnel:

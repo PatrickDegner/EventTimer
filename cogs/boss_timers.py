@@ -845,6 +845,15 @@ class BossTimers(commands.Cog):
         guild = await self._admin_get_guild()
         try:
             channels = await guild.fetch_channels()
+        except discord.InvalidData as exc:
+            cached_guild = self.bot.get_guild(guild.id)
+            if cached_guild is None or cached_guild.unavailable:
+                raise DiscordOAuthError(
+                    "Discord returned an unsupported channel type and cached channels are unavailable."
+                ) from exc
+            print(f"Could not fetch Discord channels ({exc}); using cached text channels.")
+            guild = cached_guild
+            channels = guild.text_channels
         except (discord.Forbidden, discord.HTTPException) as exc:
             raise DiscordOAuthError(
                 "The bot could not retrieve channels from the configured Discord server."
