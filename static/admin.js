@@ -166,7 +166,7 @@ function renderEvents() {
     details.append(makeElement(
       "span",
       "",
-      `${event.time}${event.timezone ? ` · ${event.timezone}` : ""} · ${i18n.t("event.alertDetail", { minutes: event.alert_seconds / 60 })}`
+      `${event.time}${event.timezone ? ` · ${event.timezone}` : ""} · ${i18n.t(event.alert_enabled === false ? "event.alertDisabled" : "event.alertDetail", { minutes: event.alert_seconds / 60 })}`
     ));
     details.append(makeElement(
       "span",
@@ -454,6 +454,7 @@ function openEditor(event = null, duplicate = false) {
   eventForm.elements.namedItem("time").value = event ? (event.time || "20:00") : "20:00";
   eventForm.elements.namedItem("timezone").value = event ? (event.timezone || "") : "";
   eventForm.elements.namedItem("alert_seconds").value = String(event ? (event.alert_seconds || 300) : 300);
+  eventForm.elements.namedItem("alert_enabled").checked = event ? event.alert_enabled !== false : true;
   renderMentionOptions(event ? (event.alert_mention || "@here") : "@here");
   setMentionValue(event ? (event.alert_mention || "@here") : "@here");
   eventForm.elements.namedItem("extra_informations").value = event ? (event.extra_informations || "") : "";
@@ -681,6 +682,7 @@ eventForm.addEventListener("submit", async (e) => {
   try {
     mentionValueInput.value = currentMentionValue();
     const formData = new FormData(eventForm);
+    formData.set("alert_enabled", eventForm.elements.namedItem("alert_enabled").checked ? "true" : "false");
     if (pastedImage) {
       formData.set("image_upload", pastedImage, pastedImage.name);
     }
