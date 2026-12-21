@@ -5,18 +5,26 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title data-i18n="document.adminTitle">Boss Admin</title>
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='Timerchen.png', v='1') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='admin.css', v='16') }}">
-  <script defer src="{{ url_for('static', filename='admin-i18n.js', v='21') }}"></script>
-  <script defer src="{{ url_for('static', filename='admin.js', v='22') }}"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='admin.css', v='17') }}">
+  <script defer src="{{ url_for('static', filename='admin-i18n.js', v='23') }}"></script>
+  <script defer src="{{ url_for('static', filename='admin.js', v='24') }}"></script>
 </head>
-<body>
+<body data-guild-id="{{ selected_guild_id }}">
   <div class="app-shell">
     <header class="topbar">
-      <a class="brand" href="/">
+      <a class="brand" href="{{ url_for('index', guild_id=selected_guild_id) }}">
         <span class="brand-mark"><img src="{{ url_for('static', filename='Timerchen.png') }}" alt=""></span>
         <span><strong>Raven Timer</strong><small data-i18n="brand.admin">ADMIN-BEREICH</small></span>
       </a>
       <div class="account">
+        <label class="language-control">
+          <span class="visually-hidden" data-i18n="server.label">Server</span>
+          <select id="server-selector" aria-label="Server" data-i18n-aria-label="server.label">
+            {% for guild in guilds %}
+            <option value="{{ guild.id }}"{% if guild.id == selected_guild_id %} selected{% endif %}>{{ guild.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
         <button id="open-bot-settings" class="button quiet settings-trigger" type="button" aria-label="Einstellungen" data-i18n-aria-label="settings.open">
           <span aria-hidden="true">⚙</span>
           <span data-i18n="settings.open">Einstellungen</span>
@@ -248,8 +256,14 @@
               <span id="tip-image" class="field-tooltip" role="tooltip" data-i18n="tip.image">Wähle ein vorhandenes Bild oder lade JPG, PNG oder WebP bis 10 MB hoch.</span>
             </span>
           </div>
-          <select id="image-select" name="image"></select>
+          <div class="image-select-row">
+            <select id="image-select" name="image"></select>
+            <button id="delete-image" class="button danger" type="button" disabled
+                    aria-label="Ausgewähltes Bild löschen" data-i18n-aria-label="image.delete"
+                    title="Ausgewähltes Bild löschen" data-i18n-title="image.delete">×</button>
+          </div>
           <small data-i18n="form.imageHelp">Wähle ein Bild aus, lade eines hoch oder füge es mit Strg+V aus der Zwischenablage ein.</small>
+          <small id="image-delete-status" role="status" aria-live="polite" hidden></small>
           <input id="image-upload" name="image_upload" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
           <small id="image-clipboard-status" role="status" aria-live="polite" hidden></small>
         </div>

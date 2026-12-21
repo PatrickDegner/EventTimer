@@ -579,6 +579,7 @@ def test_cleanup_expired_timers_removes_onetime_event_and_deletes_image(tmp_path
         'id': event_id,
         'name': 'One-Time Event',
         'is_one_time': True,
+        'is_reused_image': False,
         'date': '2026-07-06',
         'time': '10:00',
         'image': str(image_path),
@@ -594,6 +595,7 @@ def test_cleanup_expired_timers_removes_onetime_event_and_deletes_image(tmp_path
         }
     }
     cog.static_events = {event_id: event}
+    cog.static_image_dir = tmp_path
 
     saved = []
     cog._save_static_events = lambda: saved.append(True)

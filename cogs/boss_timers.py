@@ -24,6 +24,7 @@ from dotenv import load_dotenv
 import aiohttp
 from admin_web import AdminWebServer, DiscordOAuthError
 from cogs.bot_i18n import BOT_LANGUAGES, DEFAULT_BOT_LANGUAGE, bot_text, translate_command_error
+from guild_storage import migrate_legacy_data
 
 # Load environment variables
 load_dotenv()
@@ -162,21 +163,25 @@ class ConfirmDeleteView(discord.ui.View):
 
 
 class BossTimers(commands.Cog):
-    def __init__(self, bot):
+    def __init__(self, bot, guild_id: int | None = None):
         self.bot = bot
+        self.guild_contexts = {} if guild_id is None else None
+        self._tasks_started = False
+        self.guild_id = guild_id
         self.boss_timers = {}
         self.update_message_id = None
         self.upcoming_message_id = None
         self.last_update_event_key = None
         self.UPDATE_MESSAGE_LOCKED = asyncio.Lock()
-        self.bot_settings_file = Path('data') / 'bot_settings.json'
-        self.static_events_file = Path('data') / 'events.json'
-        self.legacy_static_events_file = Path('data') / 'static_events.json'
-        self.timers_file = Path('data') / 'timers.json'
-        self.static_image_dir = Path('data') / 'static_images'
-        self.legacy_boss_image_dir = Path('data') / 'boss_images'
-        self.boss_command_channel_id = BOSS_COMMAND_CHANNEL_ID
-        self.allowed_boss_manager_role_ids = ALLOWED_BOSS_MANAGER_ROLE_IDS
+        self.data_dir = Path('data') / 'guilds' / str(guild_id) if guild_id else Path('data')
+        self.bot_settings_file = self.data_dir / 'bot_settings.json'
+        self.static_events_file = self.data_dir / 'events.json'
+        self.legacy_static_events_file = self.data_dir / 'static_events.json'
+        self.timers_file = self.data_dir / 'timers.json'
+        self.static_image_dir = self.data_dir / 'static_images'
+        self.legacy_boss_image_dir = self.data_dir / 'boss_images'
+        self.boss_command_channel_id = 0
+        self.allowed_boss_manager_role_ids = frozenset()
         self.bot_language = DEFAULT_BOT_LANGUAGE
         owner_id_text = os.getenv('ADMIN_WEB_OWNER_ID', '').strip()
         try:
@@ -191,10 +196,7 @@ class BossTimers(commands.Cog):
             ) from exc
         self.admin_web_user_ids = frozenset()
         self.admin_web_user_names = {}
-        self._load_bot_settings()
-        self.static_image_dir.mkdir(parents=True, exist_ok=True)
         self.static_events = {}
-        self._migrate_legacy_static_events_file()
         self.admin_web_client_id = os.getenv('DISCORD_OAUTH_CLIENT_ID', '').strip()
         self.admin_web_client_secret = os.getenv('DISCORD_OAUTH_CLIENT_SECRET', '').strip()
         self.admin_web_redirect_uri = os.getenv('DISCORD_OAUTH_REDIRECT_URI', '').strip()
@@ -214,11 +216,12 @@ class BossTimers(commands.Cog):
                 )
         guild_id_text = os.getenv('ADMIN_WEB_GUILD_ID', '').strip()
         try:
-            self.admin_web_guild_id = int(guild_id_text) if guild_id_text else None
+            legacy_guild_id = int(guild_id_text) if guild_id_text else None
         except ValueError as exc:
             raise ValueError("ADMIN_WEB_GUILD_ID must be a numeric Discord server ID.") from exc
-        if self.admin_web_guild_id is not None and self.admin_web_guild_id <= 0:
+        if legacy_guild_id is not None and legacy_guild_id <= 0:
             raise ValueError("ADMIN_WEB_GUILD_ID must be a positive Discord server ID.")
+        self.admin_web_guild_id = guild_id
         self.admin_web_host = os.getenv('ADMIN_WEB_HOST', '127.0.0.1')
         self.admin_web_port = int(os.getenv('ADMIN_WEB_PORT', '8080'))
         if not 1 <= self.admin_web_port <= 65535:
@@ -232,18 +235,38 @@ class BossTimers(commands.Cog):
                 self.admin_web_port,
             )
             if (
-                self.admin_web_client_id
+                guild_id is None
+                and self.admin_web_client_id
                 and self.admin_web_client_secret
                 and self.admin_web_redirect_uri
-                and self.admin_web_guild_id
                 and self.admin_web_owner_id
             )
             else None
         )
-        self._load_timers()
-        self._load_static_events()
-        self._migrate_legacy_boss_images()
-        self._schedule_all_static_events()
+        if guild_id is None:
+            if legacy_guild_id and migrate_legacy_data(
+                Path('data'), legacy_guild_id, BOSS_COMMAND_CHANNEL_ID, ALLOWED_BOSS_MANAGER_ROLE_IDS
+            ):
+                print(f"Migrated legacy data for Discord server {legacy_guild_id}; originals were kept.")
+            elif not legacy_guild_id and any(
+                (Path('data') / name).exists()
+                for name in ('bot_settings.json', 'events.json', 'static_events.json', 'timers.json')
+            ) and not any((Path('data') / 'guilds').glob('*/.legacy-migrated')):
+                print(
+                    "Legacy single-server data was not migrated. To migrate it, set "
+                    "ADMIN_WEB_GUILD_ID before configuring that server and restart the bot."
+                )
+        else:
+            if guild_id == legacy_guild_id:
+                self.boss_command_channel_id = BOSS_COMMAND_CHANNEL_ID
+                self.allowed_boss_manager_role_ids = ALLOWED_BOSS_MANAGER_ROLE_IDS
+            self._load_bot_settings()
+            self._migrate_legacy_static_events_file()
+            self._load_timers()
+            self._load_static_events()
+            self._migrate_legacy_boss_images()
+            self._remove_expired_one_time_events()
+            self._schedule_all_static_events()
 
     @staticmethod
     def _parse_settings_id(value, setting_name: str, allow_zero: bool = False) -> int:
@@ -431,11 +454,13 @@ class BossTimers(commands.Cog):
         return sorted(names, key=str.lower)
 
     async def _boss_name_autocomplete(self, interaction: discord.Interaction, current: str):
+        self = self._interaction_context(interaction)
         typed = current.strip().lower()
         matches = [name for name in self._known_event_names() if typed in name.lower()][:25]
         return [app_commands.Choice(name=name, value=name) for name in matches]
 
     async def _recurring_static_name_autocomplete(self, interaction: discord.Interaction, current: str):
+        self = self._interaction_context(interaction)
         typed = current.strip().lower()
         matches = [name for name in self._known_recurring_static_names() if typed in name.lower()][:25]
         return [app_commands.Choice(name=name, value=name) for name in matches]
@@ -781,22 +806,62 @@ class BossTimers(commands.Cog):
             for role_id in (getattr(role, 'id', None) for role in roles)
         )
 
+    def _guild_context(self, guild_id: int):
+        if self.guild_contexts is None:
+            raise RuntimeError("Only the bot's main cog can manage server contexts.")
+        guild = self.bot.get_guild(guild_id)
+        if guild is None or guild.unavailable:
+            return None
+        if guild_id not in self.guild_contexts:
+            context = BossTimers(self.bot, guild_id=guild_id)
+            self.guild_contexts[guild_id] = context
+            if not context.boss_command_channel_id:
+                print(f"No bot command channel is configured for Discord server {guild_id}.")
+            if self._tasks_started:
+                context.manage_boss_timers_task.start()
+        return self.guild_contexts[guild_id]
+
+    def _interaction_context(self, interaction: discord.Interaction):
+        if getattr(self, 'guild_contexts', None) is None:
+            return self
+        context = self._guild_context(interaction.guild_id) if interaction.guild_id else None
+        if context is None:
+            raise app_commands.CheckFailure("The Discord server is unavailable.")
+        return context
+
     @commands.Cog.listener()
     async def on_ready(self):
         print("BossTimers cog loaded.")
-        await self.cleanup_temp_images()
+        for guild in self.bot.guilds:
+            context = self._guild_context(guild.id)
+            if context is not None:
+                await context.cleanup_temp_images()
+
+    @commands.Cog.listener()
+    async def on_guild_join(self, guild: discord.Guild):
+        context = self._guild_context(guild.id)
+        if context is not None:
+            await context.cleanup_temp_images()
+
+    @commands.Cog.listener()
+    async def on_guild_remove(self, guild: discord.Guild):
+        if not guild.unavailable:
+            context = self.guild_contexts.pop(guild.id, None)
+            if context is not None:
+                context.manage_boss_timers_task.cancel()
         
     async def start_tasks(self):
-        if not self.manage_boss_timers_task.is_running():
-            self.manage_boss_timers_task.start()
-        if not self.boss_command_channel_id:
-            print("No bot command channel is configured. Set it in the admin website.")
+        self._tasks_started = True
+        for guild in self.bot.guilds:
+            context = self._guild_context(guild.id)
+            if context is not None and not context.manage_boss_timers_task.is_running():
+                context.manage_boss_timers_task.start()
         if self.admin_web is not None:
             self.admin_web.start(asyncio.get_running_loop())
         else:
             print(
                 "Boss admin website disabled; configure Discord OAuth client credentials, "
-                "ADMIN_WEB_GUILD_ID, and ADMIN_WEB_OWNER_ID."
+                "and ADMIN_WEB_OWNER_ID."
             )
 
     async def _admin_get_guild(self) -> discord.Guild:
@@ -818,10 +883,36 @@ class BossTimers(commands.Cog):
             return False
 
         discord_user_id = int(user_id)
+        if getattr(self, 'guild_contexts', None) is not None:
+            if discord_user_id == self.admin_web_owner_id:
+                return True
+            return any(
+                discord_user_id in context.admin_web_user_ids
+                for guild in self.bot.guilds
+                if (context := self._guild_context(guild.id)) is not None
+            )
         return (
             discord_user_id == self.admin_web_owner_id
             or discord_user_id in self.admin_web_user_ids
         )
+
+    async def admin_list_guilds(self, user_id: str) -> list[dict[str, str]]:
+        if not isinstance(user_id, str) or not user_id.isdigit():
+            return []
+        guilds = []
+        for guild in self.bot.guilds:
+            context = self._guild_context(guild.id)
+            if context is not None and await context.admin_user_has_access(user_id):
+                guilds.append({'id': str(guild.id), 'name': guild.name})
+        return sorted(guilds, key=lambda guild: guild['name'].casefold())
+
+    async def admin_guild_context(self, user_id: str, guild_id: str):
+        if not isinstance(guild_id, str) or not guild_id.isdigit():
+            return None
+        context = self._guild_context(int(guild_id))
+        if context is None or not await context.admin_user_has_access(user_id):
+            return None
+        return context
 
     async def admin_list_roles(self) -> list[dict[str, str]]:
         guild = await self._admin_get_guild()
@@ -1111,6 +1202,7 @@ class BossTimers(commands.Cog):
     async def _cleanup_expired_timers(self):
         now = time.time()
         removed_any = False
+        expired_one_time_ids = set()
         for ts in list(self.boss_timers.keys()):
             if ts < now:
                 try:
@@ -1123,12 +1215,7 @@ class BossTimers(commands.Cog):
                         static_event = self.static_events.get(expired_timer['static_id'])
                         if static_event:
                             if static_event.get('is_one_time'):
-                                # Remove one-time events permanently after they fire.
-                                # Skip deletion if the image is shared with another event.
-                                if not static_event.get('is_reused_image'):
-                                    self._delete_file_if_exists(static_event.get('image'))
-                                del self.static_events[expired_timer['static_id']]
-                                self._save_static_events()
+                                expired_one_time_ids.add(expired_timer['static_id'])
                             else:
                                 self._schedule_static_event(static_event, after=now)
 
@@ -1136,8 +1223,37 @@ class BossTimers(commands.Cog):
                 except Exception as e:
                     print(f"Error cleaning up expired timer: {e}")
 
+        self._remove_expired_one_time_events(now, expired_one_time_ids)
         if removed_any:
             self._save_timers()
+
+    def _remove_expired_one_time_events(
+        self, now: float | None = None, expired_event_ids: set[str] | None = None
+    ):
+        now = time.time() if now is None else now
+        expired_event_ids = expired_event_ids or set()
+        active_event_ids = {
+            timer.get('static_id')
+            for timestamp, timer in self.boss_timers.items()
+            if timestamp > now and timer.get('static_id')
+        }
+        expired_events = []
+        for event_id, event in self.static_events.items():
+            if not event.get('is_one_time') or event_id in active_event_ids:
+                continue
+            if event_id not in expired_event_ids:
+                try:
+                    resolve_zone(event.get('timezone'))
+                    timestamp = self._one_time_timestamp(event)
+                except (KeyError, TypeError, ValueError, OverflowError, OSError) as exc:
+                    print(f"Could not check expiry for event {event.get('name', event_id)}: {exc}")
+                    continue
+                if timestamp > now:
+                    continue
+            expired_events.append((event_id, event))
+        expired_events.sort(key=lambda item: item[1].get('is_reused_image') is not False)
+        for event_id, _ in expired_events:
+            self.admin_delete_event(event_id)
 
     def _get_next_timer(self):
         if not self.boss_timers:
@@ -1265,6 +1381,8 @@ class BossTimers(commands.Cog):
             path for path in legacy_dir.rglob('*')
             if path.is_file() and not path.is_symlink()
         ]
+        if sources:
+            self.static_image_dir.mkdir(parents=True, exist_ok=True)
         copied_paths = []
         image_mapping = {}
         try:
@@ -1449,6 +1567,21 @@ class BossTimers(commands.Cog):
         if candidate.is_file() and candidate.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp'}:
             return candidate
         return None
+
+    def admin_delete_image(self, image_path: str):
+        if not isinstance(image_path, str) or not image_path or '\x00' in image_path:
+            raise ValueError("Das Bild ist nicht verfügbar.")
+        if Path(image_path).is_symlink():
+            raise ValueError("Das Bild ist nicht verfügbar.")
+        candidate = self.admin_resolve_image(image_path)
+        if candidate is None or candidate.parent != self.static_image_dir.resolve():
+            raise ValueError("Das Bild ist nicht verfügbar.")
+        if self._image_is_referenced(candidate):
+            raise ValueError("Das Bild wird noch von einem Event oder Timer verwendet.")
+        try:
+            candidate.unlink()
+        except FileNotFoundError as exc:
+            raise ValueError("Das Bild ist nicht verfügbar.") from exc
 
     def _admin_store_upload(
         self,
@@ -1659,6 +1792,15 @@ class BossTimers(commands.Cog):
                 settings.get('allowed_boss_manager_role_ids'),
                 'allowed_boss_manager_role_ids',
             )
+            guild_id = getattr(self, 'guild_id', None)
+            if guild_id is not None:
+                guild = self.bot.get_guild(guild_id)
+                if guild is None or guild.unavailable:
+                    raise ValueError("Der Discord-Server ist nicht verfügbar.")
+                if channel_id and not isinstance(guild.get_channel(channel_id), discord.TextChannel):
+                    raise ValueError("Der Backup-Channel gehört nicht zu diesem Discord-Server.")
+                if any(role_id == guild.id or guild.get_role(role_id) is None for role_id in role_ids):
+                    raise ValueError("Die Backup-Rollen gehören nicht zu diesem Discord-Server.")
             bot_language = settings.get('bot_language')
             if not isinstance(bot_language, str) or bot_language not in BOT_LANGUAGES:
                 raise ValueError("Die Bot-Sprache im Backup ist ungültig.")
@@ -1844,27 +1986,30 @@ class BossTimers(commands.Cog):
 
         return {'event_count': len(new_events)}
 
+    def _image_is_referenced(self, candidate: Path) -> bool:
+        return any(
+            event.get('image') and Path(event['image']).resolve() == candidate
+            for event in self.static_events.values()
+        ) or any(
+            timer.get('image') and Path(timer['image']).resolve() == candidate
+            for timer in self.boss_timers.values()
+        )
+
     def _admin_remove_unused_upload(self, image_path: str | None, is_upload: bool = False):
         if not image_path or not is_upload:
             return
         candidate = self.admin_resolve_image(image_path)
         if candidate is None:
-            return
-        normalized = self._normalize_image_path(str(candidate.resolve()))
-        referenced_by_event = any(
-            self._normalize_image_path(event.get('image')) == normalized
-            or (
-                event.get('image')
-                and self.admin_resolve_image(event['image']) == candidate
-            )
-            for event in self.static_events.values()
-        )
-        referenced_by_timer = any(
-            timer.get('image')
-            and self.admin_resolve_image(timer['image']) == candidate
-            for timer in self.boss_timers.values()
-        )
-        if not referenced_by_event and not referenced_by_timer:
+            data_dir = getattr(self, 'data_dir', None)
+            candidate = Path(image_path).resolve()
+            if (
+                data_dir is None
+                or candidate.parent != data_dir.resolve()
+                or not candidate.is_file()
+                or candidate.suffix.lower() not in {'.png', '.jpg', '.jpeg', '.webp'}
+            ):
+                return
+        if not self._image_is_referenced(candidate):
             candidate.unlink(missing_ok=True)
 
     def admin_save_event(
@@ -2363,21 +2508,24 @@ class BossTimers(commands.Cog):
             raise ValueError(f"Invalid date: {date_text!r}. Check day/month values.")
         return year, month, day
 
+    def _one_time_timestamp(self, event: dict) -> int:
+        zone = self._event_zone(event)
+        year, month, day = self._parse_date(event['date'], zone=zone)
+        hour, minute = self._parse_time(event['time'])
+        return self._naive_to_timestamp(datetime(year, month, day, hour, minute), zone)
+
     def _get_next_occurrence(self, event: dict, after: float | None = None):
         after_ts = after if after is not None else time.time()
-        zone = self._event_zone(event)
-
         # One-time events have a fixed absolute date rather than a recurring schedule.
         if event.get('is_one_time'):
-            year, month, day = self._parse_date(event['date'], zone=zone)
-            hour, minute = self._parse_time(event['time'])
-            event_ts = self._naive_to_timestamp(datetime(year, month, day, hour, minute), zone)
+            event_ts = self._one_time_timestamp(event)
             if event_ts <= after_ts:
                 raise ValueError(
                     f"One-time event '{event.get('name')}' is scheduled in the past ({event['date']} {event['time']})."
                 )
             return event_ts
 
+        zone = self._event_zone(event)
         after_dt = self._wall_clock_at(after_ts, zone)
         hour, minute = self._parse_time(event['time'])
         schedule_days = self._parse_schedule_days(event['schedule'])
@@ -2591,6 +2739,9 @@ class BossTimers(commands.Cog):
 
     def cog_unload(self):
         self.manage_boss_timers_task.cancel()
+        if self.guild_contexts is not None:
+            for context in self.guild_contexts.values():
+                context.manage_boss_timers_task.cancel()
         if self.admin_web is not None:
             self.admin_web.stop()
 
@@ -2618,6 +2769,8 @@ class BossTimers(commands.Cog):
     async def manage_boss_timers_task(self):
         """Manages the single update message, changing content based on time until spawn."""
         await self.bot.wait_until_ready()
+        async with self.UPDATE_MESSAGE_LOCKED:
+            await self._cleanup_expired_timers()
         if not self.boss_command_channel_id:
             return
         update_channel = self.bot.get_channel(self.boss_command_channel_id)
@@ -2625,12 +2778,14 @@ class BossTimers(commands.Cog):
         if not update_channel:
             print("Update channel not found.")
             return
+        if self.guild_id is not None and getattr(getattr(update_channel, 'guild', None), 'id', None) != self.guild_id:
+            print(f"Configured channel does not belong to Discord server {self.guild_id}.")
+            return
 
         async with self.UPDATE_MESSAGE_LOCKED:
             try:
                 message_to_edit = await self._get_or_create_update_message(update_channel)
                 upcoming_message_to_edit = await self._get_or_create_upcoming_message(update_channel)
-                await self._cleanup_expired_timers()
 
                 if not self.boss_timers:
                     await message_to_edit.edit(
@@ -2704,7 +2859,7 @@ class BossTimers(commands.Cog):
                 print(f"Error updating message: {e}")
 
     # Create a command group for boss management
-    boss_group = app_commands.Group(name="boss", description="Manage boss timers.")
+    boss_group = app_commands.Group(name="boss", description="Manage boss timers.", guild_only=True)
     add_group = app_commands.Group(name="add", description="Add boss timers.")
     boss_group.add_command(add_group)
 
@@ -2733,6 +2888,7 @@ class BossTimers(commands.Cog):
         timezone: str | None = None,
     ):
         """Slash command to add a persistent static event."""
+        self = self._interaction_context(interaction)
         if not self._has_management_permission(interaction):
             await interaction.response.send_message(
                 self._t("permission_denied"),
@@ -2805,6 +2961,7 @@ class BossTimers(commands.Cog):
         sanitized_name = self._sanitize_filename(name)
         event_id = str(uuid.uuid4())
         filename = self.static_image_dir / f"static_{sanitized_name}_{event_id}.png"
+        self.static_image_dir.mkdir(parents=True, exist_ok=True)
         image.save(filename)
 
         event = {
@@ -2863,6 +3020,7 @@ class BossTimers(commands.Cog):
         timezone: str | None = None,
     ):
         """Slash command to add a one-time event that fires once and then auto-removes itself."""
+        self = self._interaction_context(interaction)
         if not self._has_management_permission(interaction):
             await interaction.response.send_message(
                 self._t("permission_denied"),
@@ -2957,6 +3115,7 @@ class BossTimers(commands.Cog):
 
             sanitized_name = self._sanitize_filename(name)
             filename = self.static_image_dir / f"onetime_{sanitized_name}_{event_id}.png"
+            self.static_image_dir.mkdir(parents=True, exist_ok=True)
             img.save(filename)
             selected_image_path = filename.as_posix()
             is_reused_image = False
@@ -2997,6 +3156,7 @@ class BossTimers(commands.Cog):
     @boss_group.command(name="list", description="Shows a list of all upcoming boss timers.")
     async def bosslist_command(self, interaction: discord.Interaction):
         """Slash command to show a list of all upcoming boss timers."""
+        self = self._interaction_context(interaction)
         await interaction.response.defer(thinking=True, ephemeral=True)
 
         async with self.UPDATE_MESSAGE_LOCKED:
@@ -3024,6 +3184,7 @@ class BossTimers(commands.Cog):
     @app_commands.autocomplete(boss_name=_boss_name_autocomplete)
     async def delete_boss_command(self, interaction: discord.Interaction, boss_name: str):
         """Slash command to delete boss timers by name, behind a confirmation."""
+        self = self._interaction_context(interaction)
         if not self._has_management_permission(interaction):
             await interaction.response.send_message(
                 self._t("permission_denied"),
@@ -3061,6 +3222,7 @@ class BossTimers(commands.Cog):
     @app_commands.autocomplete(name=_recurring_static_name_autocomplete)
     async def skip_boss_command(self, interaction: discord.Interaction, name: str):
         """Slash command to skip one occurrence without deleting its recurring event."""
+        self = self._interaction_context(interaction)
         if not self._has_management_permission(interaction):
             await interaction.response.send_message(
                 self._t("permission_denied"),
@@ -3111,6 +3273,7 @@ class BossTimers(commands.Cog):
         timezone: str | None = None,
     ):
         """Slash command to adjust the soonest timer for a boss without re-adding it."""
+        self = self._interaction_context(interaction)
         if not self._has_management_permission(interaction):
             await interaction.response.send_message(
                 self._t("permission_denied"),
@@ -3187,7 +3350,7 @@ class BossTimers(commands.Cog):
     def _referenced_image_paths(self) -> set:
         """Absolute paths of images still needed by restored or scheduled timers."""
         referenced = set()
-        for data in self.boss_timers.values():
+        for data in (*self.boss_timers.values(), *self.static_events.values()):
             image_path = data.get('image')
             if not image_path:
                 continue
@@ -3200,9 +3363,8 @@ class BossTimers(commands.Cog):
     async def cleanup_temp_images(self):
         """Removes PNG files at the data root that no active timer references."""
         try:
-            data_dir = Path('data')
+            data_dir = getattr(self, 'data_dir', Path('data'))
             if not data_dir.exists():
-                data_dir.mkdir(parents=True, exist_ok=True)
                 return
 
             referenced = self._referenced_image_paths()
