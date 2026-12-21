@@ -667,7 +667,10 @@ def test_admin_update_bot_settings_rejects_roles_outside_server(cog):
     assert not cog.bot_settings_file.exists()
 
 
-def test_admin_list_text_channels_requires_verified_bot_permissions(cog, boss_module, monkeypatch):
+@pytest.mark.parametrize("unknown_channel_type", [False, True])
+def test_admin_list_text_channels_requires_verified_bot_permissions(
+    cog, boss_module, monkeypatch, capsys, unknown_channel_type
+):
     from types import SimpleNamespace
 
     bot_member = object()
@@ -695,24 +698,58 @@ def test_admin_list_text_channels_requires_verified_bot_permissions(cog, boss_mo
     ]
 
     class FakeGuild:
+        id = 123
         me = None
+        unavailable = False
+        text_channels = channels
 
         async def fetch_member(self, user_id):
             assert user_id == 99
             return bot_member
 
         async def fetch_channels(self):
+            if unknown_channel_type:
+                raise boss_module.discord.InvalidData(
+                    "Unknown channel type 20 for channel ID 1234."
+                )
             return channels
 
-    async def get_guild():
-        return FakeGuild()
+    guild = FakeGuild()
 
-    cog.bot = SimpleNamespace(user=SimpleNamespace(id=99))
+    async def get_guild():
+        return guild
+
+    cog.bot = SimpleNamespace(user=SimpleNamespace(id=99), get_guild=lambda guild_id: guild)
     cog._admin_get_guild = get_guild
 
     assert asyncio.run(cog.admin_list_text_channels()) == [
         {"id": "1", "name": "available", "category": "Events"}
     ]
+    if unknown_channel_type:
+        assert "Unknown channel type 20" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("cached_guild", [None, "unavailable"])
+def test_admin_list_text_channels_rejects_missing_or_unavailable_cache(
+    cog, boss_module, cached_guild
+):
+    from types import SimpleNamespace
+
+    class FakeGuild:
+        id = 123
+
+        async def fetch_channels(self):
+            raise boss_module.discord.InvalidData("Unknown channel type 20 for channel ID 1234.")
+
+    async def get_guild():
+        return FakeGuild()
+
+    cached = SimpleNamespace(unavailable=True) if cached_guild else None
+    cog.bot = SimpleNamespace(get_guild=lambda guild_id: cached)
+    cog._admin_get_guild = get_guild
+
+    with pytest.raises(boss_module.DiscordOAuthError, match="cached"):
+        asyncio.run(cog.admin_list_text_channels())
 
 
 # --- startup cleanup must not delete restored timer images ---
