@@ -3,6 +3,7 @@ import json
 import time
 from datetime import datetime as _datetime, timedelta as _timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from helpers import boss_timers_module as module
 
@@ -243,6 +244,56 @@ def test_build_alert_message_defaults_to_here():
     cog = module.BossTimers.__new__(module.BossTimers)
     content = cog._build_alert_message_content("One-time Boss", {"alert_seconds": 300})
     assert content.startswith("@here ")
+
+
+def test_alert_role_mentions_are_checked_against_the_current_server(capsys):
+    cog = module.BossTimers.__new__(module.BossTimers)
+    guild = SimpleNamespace(id=1, fetch_roles=AsyncMock(return_value=[SimpleNamespace(id=123)]))
+
+    valid = asyncio.run(cog._build_server_alert_message("Boss", {"alert_mention": "<@&123>"}, guild))
+    missing = asyncio.run(cog._build_server_alert_message("Boss", {"alert_mention": "<@&456>"}, guild))
+    everyone = asyncio.run(cog._build_server_alert_message("Boss", {"alert_mention": "@everyone"}, guild))
+
+    assert valid.startswith("<@&123> ")
+    assert "<@&456>" not in missing and "Boss" in missing
+    assert "456" in capsys.readouterr().out
+    assert everyone.startswith("@everyone ")
+    assert guild.fetch_roles.await_count == 2
+
+
+def test_alert_still_sends_without_mention_if_roles_cannot_be_fetched(capsys):
+    cog = module.BossTimers.__new__(module.BossTimers)
+    response = SimpleNamespace(status=403, reason="Forbidden")
+    guild = SimpleNamespace(id=1, fetch_roles=AsyncMock(side_effect=module.discord.Forbidden(response, "No access")))
+
+    message = asyncio.run(cog._build_server_alert_message("Boss", {"alert_mention": "<@&123>"}, guild))
+
+    assert "<@&123>" not in message and "Boss" in message
+    assert "123" in capsys.readouterr().out
+
+
+def test_timer_sends_alert_without_a_missing_server_role(cog, capsys):
+    guild = SimpleNamespace(id=1, fetch_roles=AsyncMock(return_value=[]))
+    channel = SimpleNamespace(guild=guild, send=AsyncMock())
+    cog.guild_id = 1
+    cog.boss_command_channel_id = 2
+    cog.bot = SimpleNamespace(wait_until_ready=AsyncMock(), get_channel=lambda _: channel)
+    cog.boss_timers = {
+        int(time.time()) + 120: {
+            "name": "Boss", "image": None, "alert_mention": "<@&456>", "sent_alert": False
+        }
+    }
+    cog._get_or_create_update_message = AsyncMock(return_value=SimpleNamespace())
+    cog._get_or_create_upcoming_message = AsyncMock(return_value=SimpleNamespace())
+    cog._safe_edit_update_message = AsyncMock()
+
+    asyncio.run(cog.manage_boss_timers_task.coro(cog))
+
+    channel.send.assert_awaited_once()
+    content = channel.send.await_args.args[0]
+    assert "Boss" in content and "<@&456>" not in content
+    assert next(iter(cog.boss_timers.values()))["sent_alert"]
+    assert "456" in capsys.readouterr().out
 
 
 def test_build_alert_message_normalizes_double_at_everyone():

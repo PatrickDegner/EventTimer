@@ -409,6 +409,12 @@ function renderMentionOptions(selectedMention = "") {
     mentionSelect.append(roleGroup);
   }
 
+  if (selectedMention && !Array.from(mentionSelect.options).some((option) => option.value === selectedMention)) {
+    const unavailable = makeElement("option", "", i18n.t("mention.savedUnavailable", { mention: selectedMention }));
+    unavailable.value = selectedMention;
+    mentionSelect.append(unavailable);
+  }
+
   mentionSelect.value = selectedMention;
 }
 
