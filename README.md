@@ -177,7 +177,7 @@ Times use 24-hour `HH:MM` format. One-time dates accept `YYYY-MM-DD`, `DD.MM.YYY
 
 Expired one-time events are removed automatically, including after a restart. Their temporary images are deleted only if no other event or timer uses them; reused library images are kept.
 
-Alerts default to five minutes before an event. Configure an alert from 1 to 60 minutes, and choose a mention such as `@here`, `@everyone`, or a role.
+Pre-event alerts are enabled by default and use `@here`. Disable the alert for an event if you do not want a reminder; otherwise choose a lead time from 1 to 60 minutes and a mention such as `@here`, `@everyone`, or a role.
 
 ## Configuration reference
 
@@ -190,7 +190,6 @@ Alerts default to five minutes before an event. Configure an alert from 1 to 60 
 | `DISCORD_OAUTH_CLIENT_ID` | — | Enables dashboard Discord OAuth. |
 | `DISCORD_OAUTH_CLIENT_SECRET` | — | Enables dashboard Discord OAuth. |
 | `DISCORD_OAUTH_REDIRECT_URI` | — | Must exactly match the Developer Portal callback URL. |
-| `ADMIN_WEB_GUILD_ID` | — | Only needed to migrate data from an older single-server installation. |
 | `ADMIN_WEB_OWNER_ID` | — | Primary dashboard administrator's Discord user ID. |
 | `ADMIN_WEB_HOST` | `127.0.0.1` | Web server bind address. Keep local when using a proxy or tunnel. |
 | `ADMIN_WEB_PORT` | `8080` | Web server port. |
@@ -202,15 +201,6 @@ See [`.env.example`](.env.example) for the environment file template. Never comm
 Runtime data is stored separately under `data/guilds/<server-id>/`: each server has its own `bot_settings.json`, `events.json`, `timers.json`, and `static_images/`. Data is retained if the bot leaves a server. Back up the runtime data and images regularly, and stop the bot before manually editing its JSON files.
 
 The dashboard's website-user allowlist is stored in each server's bot settings and is separate from event/timer backups. A dashboard backup belongs to the selected server; restored channel and role IDs must belong to that server. Keep a secure copy of your `.env` values as well; they contain credentials and are not included in application backups.
-
-### Migrating an existing installation
-
-1. Stop the bot and back up the entire `data/` directory and your `.env` file.
-2. Before starting the updated bot, set `ADMIN_WEB_GUILD_ID` to the ID of the server that owns the existing single-server data. Do this before configuring that server in the new dashboard.
-3. Start the bot. It copies the legacy data and referenced images to that server's folder, retaining the original files as a backup. Existing destination data is never overwritten, and the same legacy data cannot be migrated into another server; resolve any destination conflict before retrying.
-4. Verify the events, images, channel, roles and website users in the dashboard. You can then remove `ADMIN_WEB_GUILD_ID`. The retained legacy files are no longer updated.
-
-On a new installation `ADMIN_WEB_GUILD_ID` is unnecessary. If legacy files exist without that setting, the bot logs a warning and leaves them untouched.
 
 ## Development
 

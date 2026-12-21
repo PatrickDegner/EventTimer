@@ -370,6 +370,7 @@ def test_admin_creates_and_updates_event_and_live_timer(admin_client):
     event = create.get_json()
     event_id = event["id"]
     assert event["name"] == "Daily Raid"
+    assert event["alert_enabled"] is True
     assert event["next_timestamp"] > time.time()
     scheduled_timestamp = event["next_timestamp"]
     assert cog.boss_timers[scheduled_timestamp]["static_id"] == event_id
@@ -384,6 +385,7 @@ def test_admin_creates_and_updates_event_and_live_timer(admin_client):
             "time": "21:00",
             "timezone": "UTC",
             "alert_seconds": "300",
+            "alert_enabled": "false",
             "alert_mention": "<@&123456789012345678>",
             "extra_informations": "Updated instructions",
             "image": str(image_path).replace("\\", "/"),
@@ -393,9 +395,16 @@ def test_admin_creates_and_updates_event_and_live_timer(admin_client):
     updated = update.get_json()
     assert updated["name"] == "Updated Raid"
     assert updated["alert_mention"] == "<@&123456789012345678>"
+    assert updated["alert_enabled"] is False
     assert updated["next_timestamp"] != scheduled_timestamp
     assert scheduled_timestamp not in cog.boss_timers
     assert cog.boss_timers[updated["next_timestamp"]]["name"] == "Updated Raid"
+    assert cog.boss_timers[updated["next_timestamp"]]["alert_enabled"] is False
+    assert not cog._should_alert_now(
+        updated["next_timestamp"],
+        cog.boss_timers[updated["next_timestamp"]],
+        now=updated["next_timestamp"] - 30,
+    )
 
 
 def test_admin_skips_next_occurrence_of_selected_recurring_event(admin_client, monkeypatch):
@@ -580,6 +589,7 @@ def test_admin_backup_download_and_restore_includes_events_settings_and_images(a
             "timezone": "UTC",
             "alert_seconds": 900,
             "alert_mention": "<@&333>",
+            "alert_enabled": False,
             "extra_informations": "Bring supplies",
             "image": str(image_path),
             "is_reused_image": False,
@@ -607,6 +617,7 @@ def test_admin_backup_download_and_restore_includes_events_settings_and_images(a
     assert "admin_web_user_names" not in manifest["bot_settings"]
     assert manifest["events"][0]["image_asset"] == "images/image-0001.png"
     assert manifest["events"][0]["image_name"] == image_path.name
+    assert manifest["events"][0]["alert_enabled"] is False
     assert "image" not in manifest["events"][0]
 
     cog.static_events = {}
@@ -625,6 +636,7 @@ def test_admin_backup_download_and_restore_includes_events_settings_and_images(a
     assert restored["name"] == "Daily Raid"
     assert restored["alert_seconds"] == 900
     assert restored["alert_mention"] == "<@&333>"
+    assert restored["alert_enabled"] is False
     assert restored["extra_informations"] == "Bring supplies"
     assert cog.admin_resolve_image(restored["image"]).is_file()
     assert Path(restored["image"]).name == f"{image_path.stem} (2){image_path.suffix}"

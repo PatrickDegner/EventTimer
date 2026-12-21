@@ -27,6 +27,7 @@ def test_alert_candidates_include_custom_static_alert_windows():
     cog = module.BossTimers.__new__(module.BossTimers)
     timers = {
         1300: {"name": "Normal Boss", "alert_seconds": 300, "sent_alert": False},
+        1350: {"name": "Disabled Alert", "alert_seconds": 600, "alert_enabled": False},
         1400: {"name": "Static Boss", "alert_seconds": 600, "sent_alert": False},
         2000: {"name": "Far Boss", "alert_seconds": 600, "sent_alert": False},
     }
@@ -387,13 +388,6 @@ def test_has_management_permission_never_accepts_everyone_role():
     )
 
     assert cog._has_management_permission(interaction) is False
-
-
-def test_parse_role_ids_handles_multiple_separators_and_junk():
-    assert module.parse_role_ids("111, 222; 333 444") == frozenset({111, 222, 333, 444})
-    assert module.parse_role_ids("111,abc,0,222") == frozenset({111, 222})
-    assert module.parse_role_ids("") == frozenset()
-    assert module.parse_role_ids(None) == frozenset()
 
 
 # --- One-time event tests ---

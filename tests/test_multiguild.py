@@ -8,7 +8,6 @@ import pytest
 from PIL import Image
 
 from admin_web import create_admin_app
-from guild_storage import migrate_legacy_data
 from test_admin_web import DirectController, login
 
 
@@ -16,7 +15,7 @@ from test_admin_web import DirectController, login
 def manager(tmp_path, monkeypatch, boss_module):
     monkeypatch.chdir(tmp_path)
     for name in (
-        'ADMIN_WEB_GUILD_ID', 'DISCORD_OAUTH_CLIENT_ID', 'DISCORD_OAUTH_CLIENT_SECRET',
+        'DISCORD_OAUTH_CLIENT_ID', 'DISCORD_OAUTH_CLIENT_SECRET',
         'DISCORD_OAUTH_REDIRECT_URI',
     ):
         monkeypatch.setenv(name, '')
@@ -157,93 +156,6 @@ def test_background_task_never_posts_to_another_guild(manager, capsys):
     asyncio.run(alpha.manage_boss_timers_task.coro(alpha))
 
     assert 'does not belong' in capsys.readouterr().out
-
-
-def test_migration_copies_data_and_rewrites_images(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    data = Path('data')
-    (data / 'static_images').mkdir(parents=True)
-    (data / 'static_images' / 'event.png').write_bytes(b'image')
-    (data / 'events.json').write_text(
-        json.dumps([{'id': 'event', 'image': 'data/static_images/event.png'}]),
-        encoding='utf-8',
-    )
-    (data / 'bot_settings.json').write_text(
-        json.dumps({'admin_web_user_ids': [43]}), encoding='utf-8'
-    )
-
-    assert migrate_legacy_data(data, 101, 555, frozenset({666}))
-    target = data / 'guilds' / '101'
-    assert (data / 'events.json').exists()
-    assert (target / 'static_images' / 'event.png').read_bytes() == b'image'
-    assert json.loads((target / 'events.json').read_text(encoding='utf-8'))[0]['image'] == (
-        target / 'static_images' / 'event.png'
-    ).as_posix()
-    settings = json.loads((target / 'bot_settings.json').read_text(encoding='utf-8'))
-    assert settings['admin_web_user_ids'] == [43]
-    assert settings['boss_command_channel_id'] == 555
-    assert settings['allowed_boss_manager_role_ids'] == [666]
-    assert not migrate_legacy_data(data, 101)
-    with pytest.raises(ValueError, match='already migrated'):
-        migrate_legacy_data(data, 202)
-    assert not (data / 'guilds' / '202').exists()
-
-
-def test_migration_refuses_existing_destination_or_external_image(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    data = Path('data')
-    data.mkdir()
-    (data / 'events.json').write_text(
-        json.dumps([{'image': str(tmp_path / 'outside.png')}]), encoding='utf-8'
-    )
-    with pytest.raises(ValueError, match='outside'):
-        migrate_legacy_data(data, 101)
-    assert not (data / 'guilds' / '101').exists()
-    assert (data / 'events.json').exists()
-
-    (data / 'guilds' / '101').mkdir()
-    with pytest.raises(ValueError, match='already exists'):
-        migrate_legacy_data(data, 101)
-
-
-def test_migrated_server_keeps_events_and_env_defaults_after_restart(
-    tmp_path, monkeypatch, boss_module, capsys
-):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv('ADMIN_WEB_GUILD_ID', '101')
-    monkeypatch.setenv('ADMIN_WEB_OWNER_ID', '42')
-    for name in ('DISCORD_OAUTH_CLIENT_ID', 'DISCORD_OAUTH_CLIENT_SECRET', 'DISCORD_OAUTH_REDIRECT_URI'):
-        monkeypatch.setenv(name, '')
-    monkeypatch.setattr(boss_module, 'BOSS_COMMAND_CHANNEL_ID', 555)
-    monkeypatch.setattr(boss_module, 'ALLOWED_BOSS_MANAGER_ROLE_IDS', frozenset({666}))
-    data = Path('data')
-    (data / 'static_images').mkdir(parents=True)
-    (data / 'static_images' / 'event.png').write_bytes(b'image')
-    (data / 'events.json').write_text(json.dumps([{
-        'id': 'event', 'name': 'Legacy event', 'schedule': 'daily', 'time': '20:00',
-        'image': 'data/static_images/event.png',
-    }]), encoding='utf-8')
-    (data / 'bot_settings.json').write_text(
-        json.dumps({'admin_web_user_ids': [43]}), encoding='utf-8'
-    )
-    guild = SimpleNamespace(id=101, name='Alpha', unavailable=False)
-    bot = SimpleNamespace(guilds=[guild], get_guild=lambda guild_id: guild if guild_id == 101 else None)
-
-    first = boss_module.BossTimers(bot)._guild_context(101)
-    assert first.boss_command_channel_id == 555
-    assert first.allowed_boss_manager_role_ids == frozenset({666})
-    assert first.admin_web_user_ids == frozenset({43})
-    assert first.static_events['event']['image'] == 'data/guilds/101/static_images/event.png'
-    assert any(timer['name'] == 'Legacy event' for timer in first.boss_timers.values())
-
-    capsys.readouterr()
-    monkeypatch.setenv('ADMIN_WEB_GUILD_ID', '')
-    restarted = boss_module.BossTimers(bot)._guild_context(101)
-    assert restarted.boss_command_channel_id == 555
-    assert restarted.allowed_boss_manager_role_ids == frozenset({666})
-    assert restarted.admin_web_user_ids == frozenset({43})
-    assert restarted.admin_resolve_image(restarted.static_events['event']['image']) is not None
-    assert 'not migrated' not in capsys.readouterr().out
 
 
 def test_startup_removes_expired_one_time_events_without_deleting_shared_images(manager, capsys):

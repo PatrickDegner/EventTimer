@@ -24,12 +24,10 @@ from dotenv import load_dotenv
 import aiohttp
 from admin_web import AdminWebServer, DiscordOAuthError
 from cogs.bot_i18n import BOT_LANGUAGES, DEFAULT_BOT_LANGUAGE, bot_text, translate_command_error
-from guild_storage import migrate_legacy_data
 
 # Load environment variables
 load_dotenv()
 
-BOSS_COMMAND_CHANNEL_ID = int(os.getenv('BOSS_COMMAND_CHANNEL_ID') or 0)
 MAX_TIMER_SECONDS = 24 * 60 * 60
 MAX_BACKUP_ARCHIVE_BYTES = 100 * 1024 * 1024
 MAX_BACKUP_IMAGE_BYTES = 50 * 1024 * 1024
@@ -37,28 +35,6 @@ MAX_BACKUP_TOTAL_BYTES = 250 * 1024 * 1024
 MAX_BACKUP_MANIFEST_BYTES = 20 * 1024 * 1024
 MAX_BACKUP_EVENTS = 5000
 
-
-def parse_role_ids(raw: str | None) -> frozenset[int]:
-    """Parses a comma/space/semicolon separated list of role IDs, ignoring blanks and 0."""
-    if not raw:
-        return frozenset()
-    ids = set()
-    for token in re.split(r'[,;\s]+', str(raw)):
-        if not token:
-            continue
-        try:
-            role_id = int(token)
-        except ValueError:
-            print(f"Ignoring invalid role ID in ALLOWED_BOSS_MANAGER_ROLE_ID: {token!r}")
-            continue
-        if role_id > 0:
-            ids.add(role_id)
-    return frozenset(ids)
-
-
-ALLOWED_BOSS_MANAGER_ROLE_IDS = parse_role_ids(
-    os.getenv('ALLOWED_BOSS_MANAGER_ROLE_IDS') or os.getenv('ALLOWED_BOSS_MANAGER_ROLE_ID')
-)
 
 ALL_TIMEZONE_NAMES = tuple(sorted(available_timezones()))
 
@@ -214,13 +190,6 @@ class BossTimers(commands.Cog):
                 raise ValueError(
                     "DISCORD_OAUTH_REDIRECT_URI must be an HTTP(S) URL ending in /oauth/callback."
                 )
-        guild_id_text = os.getenv('ADMIN_WEB_GUILD_ID', '').strip()
-        try:
-            legacy_guild_id = int(guild_id_text) if guild_id_text else None
-        except ValueError as exc:
-            raise ValueError("ADMIN_WEB_GUILD_ID must be a numeric Discord server ID.") from exc
-        if legacy_guild_id is not None and legacy_guild_id <= 0:
-            raise ValueError("ADMIN_WEB_GUILD_ID must be a positive Discord server ID.")
         self.admin_web_guild_id = guild_id
         self.admin_web_host = os.getenv('ADMIN_WEB_HOST', '127.0.0.1')
         self.admin_web_port = int(os.getenv('ADMIN_WEB_PORT', '8080'))
@@ -243,23 +212,7 @@ class BossTimers(commands.Cog):
             )
             else None
         )
-        if guild_id is None:
-            if legacy_guild_id and migrate_legacy_data(
-                Path('data'), legacy_guild_id, BOSS_COMMAND_CHANNEL_ID, ALLOWED_BOSS_MANAGER_ROLE_IDS
-            ):
-                print(f"Migrated legacy data for Discord server {legacy_guild_id}; originals were kept.")
-            elif not legacy_guild_id and any(
-                (Path('data') / name).exists()
-                for name in ('bot_settings.json', 'events.json', 'static_events.json', 'timers.json')
-            ) and not any((Path('data') / 'guilds').glob('*/.legacy-migrated')):
-                print(
-                    "Legacy single-server data was not migrated. To migrate it, set "
-                    "ADMIN_WEB_GUILD_ID before configuring that server and restart the bot."
-                )
-        else:
-            if guild_id == legacy_guild_id:
-                self.boss_command_channel_id = BOSS_COMMAND_CHANNEL_ID
-                self.allowed_boss_manager_role_ids = ALLOWED_BOSS_MANAGER_ROLE_IDS
+        if guild_id is not None:
             self._load_bot_settings()
             self._migrate_legacy_static_events_file()
             self._load_timers()
@@ -774,7 +727,7 @@ class BossTimers(commands.Cog):
         return self._t("alert_message", mention=mention, name=boss_name)
 
     def _should_alert_now(self, timestamp: int, boss_data: dict | None, now: float | None = None) -> bool:
-        if boss_data is None:
+        if boss_data is None or not boss_data.get('alert_enabled', True):
             return False
 
         now_ts = now if now is not None else time.time()
@@ -1495,6 +1448,13 @@ class BossTimers(commands.Cog):
                     if event.get('alert_mention') != normalized_mention:
                         event['alert_mention'] = normalized_mention
                         events_changed = True
+
+                    alert_enabled = event.get('alert_enabled', True)
+                    if not isinstance(alert_enabled, bool):
+                        raise ValueError(f"Invalid alert setting for event {event_id}.")
+                    if 'alert_enabled' not in event:
+                        event['alert_enabled'] = True
+                        events_changed = True
                 self.static_events = {event['id']: event for event in events}
                 if events_changed:
                     self._save_static_events()
@@ -1541,6 +1501,7 @@ class BossTimers(commands.Cog):
                 'timezone': event.get('timezone', ''),
                 'alert_seconds': event.get('alert_seconds', 300),
                 'alert_mention': event.get('alert_mention', '@here'),
+                'alert_enabled': event.get('alert_enabled', True),
                 'extra_informations': event.get('extra_informations', ''),
                 'image': self._normalize_image_path(event.get('image')),
                 'next_timestamp': min(future_timestamps) if future_timestamps else None,
@@ -1865,6 +1826,10 @@ class BossTimers(commands.Cog):
                     or not 60 <= alert_seconds <= 3600
                 ):
                     raise ValueError("Ein Event im Backup hat eine ungültige Vorwarnung.")
+                alert_enabled = event.get('alert_enabled', True)
+                if not isinstance(alert_enabled, bool):
+                    raise ValueError("Ein Event im Backup hat eine ungültige Vorwarnungseinstellung.")
+                event['alert_enabled'] = alert_enabled
                 extra_information = event.get('extra_informations', '')
                 if not isinstance(extra_information, str) or len(extra_information) > 1500:
                     raise ValueError("Zusatzinformationen im Backup sind ungültig.")
@@ -2036,6 +2001,18 @@ class BossTimers(commands.Cog):
         event_zone = resolve_zone(timezone)
         timezone = str(event_zone) if event_zone is not None else ''
         one_time = str(payload.get('is_one_time', '')).lower() in {'true', 'on', '1', 'yes'}
+        if 'alert_enabled' in payload:
+            alert_enabled_value = payload['alert_enabled']
+            if isinstance(alert_enabled_value, bool):
+                alert_enabled = alert_enabled_value
+            elif str(alert_enabled_value).strip().lower() in {'true', 'on', '1', 'yes'}:
+                alert_enabled = True
+            elif str(alert_enabled_value).strip().lower() in {'false', 'off', '0', 'no', ''}:
+                alert_enabled = False
+            else:
+                raise ValueError("Die Vorwarnungseinstellung ist ungültig.")
+        else:
+            alert_enabled = existing.get('alert_enabled', True) if existing else True
 
         time_text = str(payload.get('time', '')).strip()
         event_date = ''
@@ -2085,6 +2062,7 @@ class BossTimers(commands.Cog):
             'timezone': timezone,
             'alert_seconds': alert_seconds,
             'alert_mention': self._normalize_alert_mention(mention),
+            'alert_enabled': alert_enabled,
             'extra_informations': extra_information,
             'is_one_time': one_time,
         })
@@ -2164,6 +2142,7 @@ class BossTimers(commands.Cog):
                                 'extra_informations': candidate['extra_informations'],
                                 'alert_seconds': candidate['alert_seconds'],
                                 'alert_mention': candidate['alert_mention'],
+                                'alert_enabled': candidate['alert_enabled'],
                             })
                 else:
                     for timestamp in [
@@ -2659,6 +2638,7 @@ class BossTimers(commands.Cog):
             'extra_informations': event.get('extra_informations', event.get('description', '')),
             'alert_seconds': event.get('alert_seconds', 300),
             'alert_mention': self._normalize_alert_mention(event.get('alert_mention', '@here')),
+            'alert_enabled': event.get('alert_enabled', True),
         }
         return next_timestamp
 
@@ -2876,6 +2856,7 @@ class BossTimers(commands.Cog):
         time="Time of day in 24-hour HH:MM format.",
         image="Image to use for this event. You can also paste or drop it here.",
         alert_time="Optional alert timing like 5m, 15m, 1s, or 90.",
+        alert_enabled="Whether to send a pre-event alert. Defaults to enabled.",
         alert_mention="Optional text mention like @role, @everyone, or LW. Defaults to @here.",
         extra_informations="Optional text to show beneath the event message.",
         timezone="Timezone the time is given in, e.g. America/New_York. Defaults to the server timezone.",
@@ -2889,6 +2870,7 @@ class BossTimers(commands.Cog):
         time: str,
         image: discord.Attachment | None = None,
         alert_time: str | None = None,
+        alert_enabled: bool = True,
         alert_mention: str | None = None,
         extra_informations: str | None = None,
         timezone: str | None = None,
@@ -2978,6 +2960,7 @@ class BossTimers(commands.Cog):
             'image': filename.as_posix(),
             'alert_seconds': alert_seconds,
             'alert_mention': self._normalize_alert_mention(alert_mention),
+            'alert_enabled': alert_enabled,
             'extra_informations': extra_informations or '',
             'timezone': str(event_zone) if event_zone is not None else '',
         }
@@ -2993,8 +2976,11 @@ class BossTimers(commands.Cog):
             schedule=schedule,
             time=f"{hours:02d}:{minutes:02d}",
             zone=self._localized_zone_label(event_zone),
-            alert_seconds=alert_seconds,
-            mention=alert_target,
+            alert_summary=(
+                f"{alert_seconds}s, {alert_target}"
+                if alert_enabled
+                else self._t("alert_disabled")
+            ),
         )
         if next_timestamp:
             response += "\n" + self._t("next_occurrence", timestamp=next_timestamp)
@@ -3008,6 +2994,7 @@ class BossTimers(commands.Cog):
         time="Time of day in 24-hour HH:MM format.",
         image="Image to use for this event. You can also paste or drop it here.",
         alert_time="Optional alert timing like 5m, 15m, 1s, or 90.",
+        alert_enabled="Whether to send a pre-event alert. Defaults to enabled.",
         alert_mention="Optional text mention like @role, @everyone, or LW. Defaults to @here.",
         extra_informations="Optional text to show beneath the event message.",
         timezone="Timezone the date/time is given in, e.g. America/New_York. Defaults to the server timezone.",
@@ -3021,6 +3008,7 @@ class BossTimers(commands.Cog):
         time: str,
         image: discord.Attachment | None = None,
         alert_time: str | None = None,
+        alert_enabled: bool = True,
         alert_mention: str | None = None,
         extra_informations: str | None = None,
         timezone: str | None = None,
@@ -3136,6 +3124,7 @@ class BossTimers(commands.Cog):
             'image': selected_image_path,
             'alert_seconds': alert_seconds,
             'alert_mention': self._normalize_alert_mention(alert_mention),
+            'alert_enabled': alert_enabled,
             'extra_informations': extra_informations or '',
             'timezone': str(event_zone) if event_zone is not None else '',
         }
@@ -3152,8 +3141,11 @@ class BossTimers(commands.Cog):
                 date=f"{year:04d}-{month:02d}-{day:02d}",
                 time=f"{hours:02d}:{minutes:02d}",
                 zone=self._localized_zone_label(event_zone),
-                alert_seconds=alert_seconds,
-                mention=alert_target,
+                alert_summary=(
+                    f"{alert_seconds}s, {alert_target}"
+                    if alert_enabled
+                    else self._t("alert_disabled")
+                ),
                 timestamp=event_timestamp,
             ),
             ephemeral=True,
