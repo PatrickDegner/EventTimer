@@ -782,6 +782,11 @@ class BossTimers(commands.Cog):
         alert_seconds = boss_data.get('alert_seconds', 300)
         return 0 < time_until_spawn <= alert_seconds
 
+    @staticmethod
+    def _alert_message_delete_after(timestamp: int, now: float | None = None) -> float:
+        now_ts = now if now is not None else time.time()
+        return max(0, timestamp - now_ts)
+
     def _get_alert_candidates(self, now: float | None = None, timers: dict | None = None) -> list[tuple[int, dict]]:
         timers = timers if timers is not None else self.boss_timers
         now_ts = now if now is not None else time.time()
@@ -2847,7 +2852,8 @@ class BossTimers(commands.Cog):
                         # Persist immediately so a restart before the spawn does not re-alert.
                         self._save_timers()
                         alert_message_content = self._build_alert_message_content(alert_boss_data['name'], alert_boss_data)
-                        await update_channel.send(alert_message_content, delete_after=180)
+                        delete_after = self._alert_message_delete_after(alert_timestamp)
+                        await update_channel.send(alert_message_content, delete_after=delete_after)
                     except Exception as exc:
                         print(f"Error sending temporary alert message: {exc}")
 
