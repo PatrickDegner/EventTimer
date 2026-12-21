@@ -35,6 +35,11 @@ def test_alert_candidates_include_custom_static_alert_windows():
     assert [data["name"] for _, data in candidates] == ["Normal Boss", "Static Boss"]
 
 
+def test_alert_message_stays_until_event_start():
+    assert module.BossTimers._alert_message_delete_after(1600, now=1000) == 600
+    assert module.BossTimers._alert_message_delete_after(1600, now=1590) == 10
+
+
 def test_build_upcoming_events_section_lists_only_next_24h_sorted():
     cog = module.BossTimers.__new__(module.BossTimers)
     timers = {
