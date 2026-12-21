@@ -1,5 +1,6 @@
 import asyncio
 import io
+import inspect
 import json
 import re
 import time
@@ -22,13 +23,17 @@ class DirectController:
 
     @staticmethod
     def dispatch(callback, *args):
-        return callback(*args)
+        result = callback(*args)
+        return asyncio.run(result) if inspect.isawaitable(result) else result
 
 
 @pytest.fixture
 def admin_client(cog):
     cog.admin_authenticate_discord = lambda code: {"id": "42", "name": "Timer Admin"}
     cog.admin_user_has_access = lambda user_id: True
+    cog.admin_web_guild_id = 1
+    cog.admin_list_guilds = lambda user_id: [{"id": "1", "name": "Test server"}]
+    cog.admin_guild_context = lambda user_id, guild_id: cog if guild_id == "1" else None
     app = create_admin_app(
         DirectController(cog),
         "test-client-id",
@@ -36,7 +41,9 @@ def admin_client(cog):
         "test-secret",
     )
     app.testing = True
-    return app.test_client(), cog
+    client = app.test_client()
+    client.environ_base["HTTP_X_GUILD_ID"] = "1"
+    return client, cog
 
 
 def login(client):
@@ -711,6 +718,56 @@ def test_admin_uploads_valid_image_and_rejects_unsupported_format(admin_client):
     assert cog.admin_resolve_image(second_image).is_file()
 
 
+def test_admin_deletes_only_unused_images_in_the_library(admin_client, tmp_path):
+    client, cog = admin_client
+    image_path = image_file(cog)
+    image = str(image_path)
+    assert client.delete("/api/images", json={"path": image}).status_code == 401
+    token = login(client)
+    assert client.delete("/api/images", json={"path": image}).status_code == 400
+
+    cog.static_events = {"event": {"id": "event", "image": image_path.as_posix()}}
+    response = client.delete(
+        "/api/images", headers={"X-CSRF-Token": token}, json={"path": image}
+    )
+    assert response.status_code == 400
+    assert image_path.exists()
+
+    cog.static_events = {}
+    cog.boss_timers = {1000: {"name": "Timer", "image": image_path.as_posix()}}
+    response = client.delete(
+        "/api/images", headers={"X-CSRF-Token": token}, json={"path": image}
+    )
+    assert response.status_code == 400
+    assert image_path.exists()
+
+    cog.boss_timers = {}
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(b"keep")
+    response = client.delete(
+        "/api/images", headers={"X-CSRF-Token": token}, json={"path": str(outside)}
+    )
+    assert response.status_code == 400
+    assert outside.exists()
+    nested = cog.static_image_dir / "nested"
+    nested.mkdir()
+    nested_image = nested / "image.png"
+    nested_image.write_bytes(b"keep")
+    response = client.delete(
+        "/api/images", headers={"X-CSRF-Token": token}, json={"path": str(nested_image)}
+    )
+    assert response.status_code == 400
+    assert nested_image.exists()
+
+    response = client.delete(
+        "/api/images", headers={"X-CSRF-Token": token}, json={"path": image}
+    )
+    assert response.status_code == 200
+    assert response.get_json() == {"ok": True}
+    assert not image_path.exists()
+    assert client.get("/api/images").get_json() == []
+
+
 def test_admin_creates_one_time_event(admin_client):
     client, cog = admin_client
     token = login(client)
@@ -821,7 +878,7 @@ def test_admin_event_image_preview_is_authenticated_and_path_limited(admin_clien
     )
     cog.static_events[event_id]["image"] = unix_image_path
     unix_image_url = client.get("/api/events").get_json()[0]["image_url"]
-    assert unix_image_url == "/images?path=%2Ftmp%2Fstatic_images%2Fevent.png"
+    assert unix_image_url == "/images?path=%2Ftmp%2Fstatic_images%2Fevent.png&guild_id=1"
     assert client.get(unix_image_url).status_code == 200
 
     outside = tmp_path / "secret.png"

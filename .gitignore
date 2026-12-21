@@ -69,6 +69,7 @@ tests/images/
 # data/events.json
 # data/timers.json
 data/bot_settings.json
+data/guilds/
 
 # Python virtualenv and packaging
 pip-wheel-metadata/

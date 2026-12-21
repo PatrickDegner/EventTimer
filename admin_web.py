@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 from flask import (
     Flask,
     abort,
+    g,
     jsonify,
     redirect,
     render_template,
@@ -94,7 +95,7 @@ def create_admin_app(
             controller.cog.admin_user_has_access, str(user["id"])
         )
 
-    def login_required(json_response: bool = False):
+    def login_required(json_response: bool = False, guild_required: bool = True):
         def decorate(view):
             @wraps(view)
             def wrapped(*args, **kwargs):
@@ -114,6 +115,13 @@ def create_admin_app(
                         )
                         return jsonify(error=message), status
                     return redirect(url_for("login", denied=1 if had_session else None))
+                if guild_required:
+                    guild_id = request.headers.get("X-Guild-ID") or request.args.get("guild_id", "")
+                    g.guild_cog = controller.dispatch(
+                        controller.cog.admin_guild_context, str(session["discord_user"]["id"]), guild_id
+                    )
+                    if g.guild_cog is None:
+                        return jsonify(error="Kein Zugriff auf diesen Discord-Server."), 403
                 return view(*args, **kwargs)
 
             return wrapped
@@ -225,7 +233,7 @@ def create_admin_app(
         return redirect(url_for("index"))
 
     @app.post("/logout")
-    @login_required()
+    @login_required(guild_required=False)
     def logout():
         invalid = require_csrf()
         if invalid:
@@ -234,56 +242,77 @@ def create_admin_app(
         return redirect(url_for("login"))
 
     @app.get("/")
-    @login_required()
+    @login_required(guild_required=False)
     def index():
         user = session["discord_user"]
+        guilds = controller.dispatch(controller.cog.admin_list_guilds, str(user["id"]))
+        requested_guild = request.args.get("guild_id")
+        if requested_guild is not None and not any(guild["id"] == requested_guild for guild in guilds):
+            abort(403)
+        if not guilds:
+            return render_template("no_guild.html", csrf_token=csrf_token())
+        selected_guild = requested_guild or guilds[0]["id"]
         return render_template(
             "admin.html",
             csrf_token=csrf_token(),
             user_name=user["name"],
             is_primary_admin=is_primary_admin(),
+            guilds=guilds,
+            selected_guild_id=selected_guild,
         )
 
     @app.get("/api/events")
     @login_required(json_response=True)
     def list_events():
-        events = controller.dispatch(controller.cog.admin_list_events)
+        events = controller.dispatch(g.guild_cog.admin_list_events)
         for event in events:
             image = event.get("image")
-            event["image_url"] = f"/images?{urlencode({'path': image})}" if image else None
+            event["image_url"] = f"/images?{urlencode({'path': image, 'guild_id': g.guild_cog.admin_web_guild_id})}" if image else None
         return jsonify(events)
 
     @app.get("/api/images")
     @login_required(json_response=True)
     def list_images():
-        return jsonify(controller.dispatch(controller.cog.admin_list_images))
+        return jsonify(controller.dispatch(g.guild_cog.admin_list_images))
+
+    @app.delete("/api/images")
+    @login_required(json_response=True)
+    def delete_image():
+        invalid = require_csrf()
+        if invalid:
+            return invalid
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            raise ValueError("Das Bild ist nicht verfügbar.")
+        controller.dispatch(g.guild_cog.admin_delete_image, payload.get("path"))
+        return jsonify(ok=True)
 
     @app.get("/api/roles")
     @login_required(json_response=True)
     def list_roles():
-        return jsonify(controller.dispatch(controller.cog.admin_list_roles))
+        return jsonify(controller.dispatch(g.guild_cog.admin_list_roles))
 
     @app.get("/api/timezones")
     @login_required(json_response=True)
     def list_timezones():
-        return jsonify(controller.dispatch(controller.cog.admin_list_timezones))
+        return jsonify(controller.dispatch(g.guild_cog.admin_list_timezones))
 
     @app.get("/api/channels")
     @login_required(json_response=True)
     def list_channels():
-        return jsonify(controller.dispatch(controller.cog.admin_list_text_channels))
+        return jsonify(controller.dispatch(g.guild_cog.admin_list_text_channels))
 
     @app.get("/api/settings")
     @login_required(json_response=True)
     def get_bot_settings():
-        return jsonify(controller.dispatch(controller.cog.admin_get_bot_settings))
+        return jsonify(controller.dispatch(g.guild_cog.admin_get_bot_settings))
 
     @app.get("/api/access-users")
     @login_required(json_response=True)
     @primary_admin_required()
     def get_access_users():
         return jsonify({"users": controller.dispatch(
-            controller.cog.admin_get_web_users,
+            g.guild_cog.admin_get_web_users,
         )})
 
     @app.put("/api/access-users")
@@ -299,7 +328,7 @@ def create_admin_app(
                 error="Die Nutzerliste muss gültige Discord-Benutzer-IDs enthalten."
             ), 400
         users = controller.dispatch(
-            controller.cog.admin_update_web_users,
+            g.guild_cog.admin_update_web_users,
             payload.get("users"),
         )
         return jsonify({"users": users})
@@ -312,7 +341,7 @@ def create_admin_app(
             return invalid
         settings = request.get_json(silent=True)
         return jsonify(controller.dispatch(
-            controller.cog.admin_update_bot_settings,
+            g.guild_cog.admin_update_bot_settings,
             settings,
         ))
 
@@ -327,7 +356,7 @@ def create_admin_app(
         upload_bytes = upload.read() if upload and upload.filename else None
         upload_name = upload.filename if upload_bytes else None
         event = controller.dispatch(
-            controller.cog.admin_save_event,
+            g.guild_cog.admin_save_event,
             request.form.to_dict(),
             upload_bytes,
             upload_name,
@@ -340,7 +369,7 @@ def create_admin_app(
         invalid = require_csrf()
         if invalid:
             return invalid
-        controller.dispatch(controller.cog.admin_delete_event, event_id)
+        controller.dispatch(g.guild_cog.admin_delete_event, event_id)
         return jsonify(ok=True)
 
     @app.post("/api/events/<event_id>/skip")
@@ -349,12 +378,12 @@ def create_admin_app(
         invalid = require_csrf()
         if invalid:
             return invalid
-        return jsonify(controller.dispatch(controller.cog.admin_skip_event, event_id))
+        return jsonify(controller.dispatch(g.guild_cog.admin_skip_event, event_id))
 
     @app.get("/api/backup")
     @login_required(json_response=True)
     def download_backup():
-        backup = controller.dispatch(controller.cog.admin_export_backup)
+        backup = controller.dispatch(g.guild_cog.admin_export_backup)
         return send_file(
             io.BytesIO(backup),
             mimetype="application/zip",
@@ -376,7 +405,7 @@ def create_admin_app(
         if len(backup) > MAX_BACKUP_ARCHIVE_BYTES:
             abort(413)
 
-        result = controller.dispatch(controller.cog.admin_import_backup, backup)
+        result = controller.dispatch(g.guild_cog.admin_import_backup, backup)
         return jsonify(ok=True, **result)
 
     @app.get("/images")
@@ -385,7 +414,7 @@ def create_admin_app(
     def event_image(image_path: str | None = None):
         if image_path is None:
             image_path = request.args.get("path", "")
-        path = controller.dispatch(controller.cog.admin_resolve_image, image_path)
+        path = controller.dispatch(g.guild_cog.admin_resolve_image, image_path)
         if path is None:
             abort(404)
         return send_file(path, conditional=True)

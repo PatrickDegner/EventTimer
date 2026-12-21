@@ -1,4 +1,5 @@
 const csrfToken = document.getElementById("csrf-token").value;
+const guildId = document.body.dataset.guildId;
 const eventGrid = document.getElementById("events");
 const eventDialog = document.getElementById("event-dialog");
 const eventForm = document.getElementById("event-form");
@@ -21,6 +22,9 @@ const eventDateInput = document.getElementById("event-date");
 const eventTimeInput = eventForm.elements.namedItem("time");
 const eventTimeField = document.getElementById("time-field");
 const imageUploadInput = document.getElementById("image-upload");
+const imageSelect = document.getElementById("image-select");
+const deleteImageButton = document.getElementById("delete-image");
+const imageDeleteStatus = document.getElementById("image-delete-status");
 const imageClipboardStatus = document.getElementById("image-clipboard-status");
 const backupUploadInput = document.getElementById("backup-upload");
 const timezoneOptions = document.getElementById("timezone-options");
@@ -33,10 +37,12 @@ let channels = [];
 let botSettings = null;
 let accessUsers = [];
 let pastedImage = null;
+let deletingImage = false;
 
 async function api(url, options = {}) {
   const headers = new Headers(options.headers || {});
   headers.set("X-CSRF-Token", csrfToken);
+  headers.set("X-Guild-ID", guildId);
   const response = await fetch(url, { ...options, headers });
   if (response.status === 401) {
     window.location.assign("/login");
@@ -50,6 +56,12 @@ async function api(url, options = {}) {
   }
   return data;
 }
+
+document.getElementById("server-selector").addEventListener("change", (event) => {
+  const url = new URL("/", window.location.origin);
+  url.searchParams.set("guild_id", event.target.value);
+  window.location.assign(url);
+});
 
 function showNotice(message, isError = false) {
   notice.textContent = i18n.translateServerMessage(message);
@@ -354,17 +366,21 @@ async function saveAccessUsers(users) {
 }
 
 function renderImageOptions(selectedPath = "") {
-  const select = document.getElementById("image-select");
-  select.replaceChildren();
+  imageSelect.replaceChildren();
   const empty = makeElement("option", "", i18n.t("image.select"));
   empty.value = "";
-  select.append(empty);
+  imageSelect.append(empty);
   for (const image of images) {
     const option = makeElement("option", "", image.name);
     option.value = image.path;
-    select.append(option);
+    imageSelect.append(option);
   }
-  select.value = selectedPath;
+  imageSelect.value = selectedPath;
+  updateImageDeleteButton();
+}
+
+function updateImageDeleteButton() {
+  deleteImageButton.disabled = deletingImage || !imageSelect.value;
 }
 
 function renderMentionOptions(selectedMention = "") {
@@ -428,6 +444,7 @@ function toggleEventType() {
 function openEditor(event = null, duplicate = false) {
   eventForm.reset();
   clearPastedImage();
+  imageDeleteStatus.hidden = true;
   showEventFormNotice("");
   eventForm.elements.namedItem("id").value = event && !duplicate ? event.id : "";
   eventForm.elements.namedItem("name").value = event ? event.name : "";
@@ -456,7 +473,37 @@ function openEditor(event = null, duplicate = false) {
 eventForm.elements.namedItem("is_one_time").addEventListener("change", toggleEventType);
 eventDateInput.addEventListener("input", toggleEventType);
 imageUploadInput.addEventListener("change", clearPastedImage);
-document.getElementById("image-select").addEventListener("change", clearPastedImage);
+imageSelect.addEventListener("change", () => {
+  clearPastedImage();
+  imageDeleteStatus.hidden = true;
+  showEventFormNotice("");
+  updateImageDeleteButton();
+});
+deleteImageButton.addEventListener("click", async () => {
+  const image = images.find((item) => item.path === imageSelect.value);
+  if (!image || !window.confirm(i18n.t("image.confirmDelete", { name: image.name }))) return;
+  deletingImage = true;
+  updateImageDeleteButton();
+  imageDeleteStatus.hidden = true;
+  showEventFormNotice("");
+  try {
+    await api("/api/images", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: image.path })
+    });
+    images = images.filter((item) => item.path !== image.path);
+    const selectedPath = imageSelect.value === image.path ? "" : imageSelect.value;
+    renderImageOptions(selectedPath);
+    imageDeleteStatus.textContent = i18n.t("image.deleted", { name: image.name });
+    imageDeleteStatus.hidden = false;
+  } catch (error) {
+    showEventFormNotice(error.message);
+  } finally {
+    deletingImage = false;
+    updateImageDeleteButton();
+  }
+});
 eventDialog.addEventListener("paste", (event) => {
   const imageItem = Array.from(event.clipboardData?.items || [])
     .find((item) => item.kind === "file" && item.type.startsWith("image/"));
@@ -482,7 +529,8 @@ eventDialog.addEventListener("paste", (event) => {
   const fileName = clipboardFile.name || `clipboard-image${extensionByType[clipboardFile.type]}`;
   pastedImage = new File([clipboardFile], fileName, { type: clipboardFile.type });
   imageUploadInput.value = "";
-  document.getElementById("image-select").value = "";
+  imageSelect.value = "";
+  updateImageDeleteButton();
   imageClipboardStatus.textContent = i18n.t("form.imageClipboardPasted", { filename: fileName });
   imageClipboardStatus.hidden = false;
   showEventFormNotice("");
@@ -503,7 +551,7 @@ document.getElementById("download-backup").addEventListener("click", async (even
   button.disabled = true;
   try {
     const response = await fetch("/api/backup", {
-      headers: { "X-CSRF-Token": csrfToken }
+      headers: { "X-CSRF-Token": csrfToken, "X-Guild-ID": guildId }
     });
     if (response.status === 401) {
       window.location.assign("/login");
@@ -581,7 +629,7 @@ imageDialog.addEventListener("close", () => {
 });
 window.addEventListener("admin-language-change", () => {
   renderEvents();
-  renderImageOptions(document.getElementById("image-select").value);
+  renderImageOptions(imageSelect.value);
   renderMentionOptions(mentionValueInput.value);
   setMentionValue(mentionValueInput.value);
   renderBotSettings();

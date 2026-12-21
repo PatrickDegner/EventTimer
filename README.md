@@ -101,7 +101,7 @@ The bot can run without the admin website. Configure the Discord bot first; the 
 1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).
 2. Create a bot, copy its token, and put the token in `.env` as `BOT_TOKEN`. Keep this secret private.
 3. Invite the bot to your server with the `bot` and `applications.commands` OAuth scopes. Grant the channel and role permissions it needs to post event messages and reminders.
-4. Copy your server's ID and your Discord user ID (enable Developer Mode in Discord, then use **Copy Server ID** / **Copy User ID**).
+4. Copy your Discord user ID (enable Developer Mode in Discord, then use **Copy User ID**).
 5. Set `TIMEZONE` to your server's default IANA timezone, for example `Europe/Berlin`.
 6. Start the bot. Use the dashboard setup below to select the event channel and, if desired, restrict slash-command management to specific roles.
 
@@ -114,8 +114,7 @@ The website is disabled until Discord OAuth and the owner are configured. Add th
 | `DISCORD_OAUTH_CLIENT_ID` | Application's client ID from the Developer Portal. |
 | `DISCORD_OAUTH_CLIENT_SECRET` | Application's OAuth2 client secret. Keep it private. |
 | `DISCORD_OAUTH_REDIRECT_URI` | Exact public callback URL, ending in `/oauth/callback`. |
-| `ADMIN_WEB_GUILD_ID` | Discord server ID used by the dashboard. |
-| `ADMIN_WEB_OWNER_ID` | Discord user ID of the primary administrator. |
+| `ADMIN_WEB_OWNER_ID` | Discord user ID of the primary administrator for all servers. |
 | `ADMIN_WEB_HOST` | Bind address; defaults to `127.0.0.1`. |
 | `ADMIN_WEB_PORT` | Listen port; defaults to `8080`. |
 
@@ -125,9 +124,9 @@ In the Developer Portal, add the exact same `DISCORD_OAUTH_REDIRECT_URI` under *
 https://your-public-host.example/oauth/callback
 ```
 
-The primary administrator signs in and can add or remove other Discord user IDs in the dashboard. Names are looked up through Discord when possible; a custom label can be entered or edited to make an ID recognizable.
+The bot discovers the servers it has joined. The primary administrator can select any of them in the dashboard and add or remove Discord user IDs for that server. Other users see only servers where they have been explicitly granted access. Names are looked up through Discord when possible; a custom label can be entered or edited to make an ID recognizable.
 
-Website access is based on the exact allowlisted Discord user IDs, not Discord server roles. The primary administrator alone can manage this allowlist; other allowed users can manage the rest of the dashboard. Slash-command manager roles are configured separately and do not grant website access.
+Website access is based on per-server allowlisted Discord user IDs, not Discord server roles or membership. The primary administrator alone can manage these allowlists; other allowed users can manage the rest of their permitted dashboards. Slash-command manager roles are configured separately and do not grant website access.
 
 If Discord returns a channel type the installed discord.py version does not recognize, the dashboard uses the bot's cached text channels instead. The cache may briefly lag behind server changes; the bot logs when this fallback is used.
 
@@ -158,6 +157,8 @@ The bot provides the `/boss` slash-command group:
 
 For event creation, provide an image attachment where prompted. The dashboard also supports uploading an image, pasting one from the clipboard, or selecting a saved image.
 
+To delete a saved image, select it in the event editor and use the delete button next to the image dropdown. Images used by an event or timer cannot be deleted until they are no longer in use.
+
 ### Schedule and time examples
 
 Recurring schedules accept values such as:
@@ -174,6 +175,8 @@ monthly
 
 Times use 24-hour `HH:MM` format. One-time dates accept `YYYY-MM-DD`, `DD.MM.YYYY`, or `DD/MM/YYYY`, as well as `today` and `tomorrow`. Use the `timezone` option to specify an IANA timezone such as `America/New_York`; otherwise the configured server timezone is used.
 
+Expired one-time events are removed automatically, including after a restart. Their temporary images are deleted only if no other event or timer uses them; reused library images are kept.
+
 Alerts default to five minutes before an event. Configure an alert from 1 to 60 minutes, and choose a mention such as `@here`, `@everyone`, or a role.
 
 ## Configuration reference
@@ -187,7 +190,7 @@ Alerts default to five minutes before an event. Configure an alert from 1 to 60 
 | `DISCORD_OAUTH_CLIENT_ID` | — | Enables dashboard Discord OAuth. |
 | `DISCORD_OAUTH_CLIENT_SECRET` | — | Enables dashboard Discord OAuth. |
 | `DISCORD_OAUTH_REDIRECT_URI` | — | Must exactly match the Developer Portal callback URL. |
-| `ADMIN_WEB_GUILD_ID` | — | Discord server used by the admin website. |
+| `ADMIN_WEB_GUILD_ID` | — | Only needed to migrate data from an older single-server installation. |
 | `ADMIN_WEB_OWNER_ID` | — | Primary dashboard administrator's Discord user ID. |
 | `ADMIN_WEB_HOST` | `127.0.0.1` | Web server bind address. Keep local when using a proxy or tunnel. |
 | `ADMIN_WEB_PORT` | `8080` | Web server port. |
@@ -196,9 +199,18 @@ See [`.env.example`](.env.example) for the environment file template. Never comm
 
 ## Data and backups
 
-Runtime configuration and timer data are stored locally under `data/` (`bot_settings.json`, `events.json`, and `timers.json`); event images are kept in `data/static_images/`. These files are created as the bot runs and are intentionally not part of a source-code checkout. Back up the runtime data and images regularly, and stop the bot before manually editing its JSON files.
+Runtime data is stored separately under `data/guilds/<server-id>/`: each server has its own `bot_settings.json`, `events.json`, `timers.json`, and `static_images/`. Data is retained if the bot leaves a server. Back up the runtime data and images regularly, and stop the bot before manually editing its JSON files.
 
-The dashboard's website-user allowlist is stored in the bot settings and is separate from event/timer backups. Keep a secure copy of your `.env` values as well; they contain credentials and are not included in application backups.
+The dashboard's website-user allowlist is stored in each server's bot settings and is separate from event/timer backups. A dashboard backup belongs to the selected server; restored channel and role IDs must belong to that server. Keep a secure copy of your `.env` values as well; they contain credentials and are not included in application backups.
+
+### Migrating an existing installation
+
+1. Stop the bot and back up the entire `data/` directory and your `.env` file.
+2. Before starting the updated bot, set `ADMIN_WEB_GUILD_ID` to the ID of the server that owns the existing single-server data. Do this before configuring that server in the new dashboard.
+3. Start the bot. It copies the legacy data and referenced images to that server's folder, retaining the original files as a backup. Existing destination data is never overwritten, and the same legacy data cannot be migrated into another server; resolve any destination conflict before retrying.
+4. Verify the events, images, channel, roles and website users in the dashboard. You can then remove `ADMIN_WEB_GUILD_ID`. The retained legacy files are no longer updated.
+
+On a new installation `ADMIN_WEB_GUILD_ID` is unnecessary. If legacy files exist without that setting, the bot logs a warning and leaves them untouched.
 
 ## Development
 
