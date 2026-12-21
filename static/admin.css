@@ -209,14 +209,15 @@ h3 { margin-bottom: 5px; font-size: 16px; }
 .field small, .toggle-field small { color: #8290a4; font-size: 11px; font-weight: 400; line-height: 1.45; }
 .field input[type="file"] { padding: 6px; color: #aebacc; }
 .field input[type="file"]::file-selector-button { padding: 6px 9px; margin-right: 9px; color: #d4b8ff; background: #252033; border: 0; border-radius: 5px; }
-.toggle-field { display: flex; align-items: center; gap: 11px; padding: 12px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; }
+.toggle-field { position: relative; display: flex; align-items: center; gap: 11px; padding: 12px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; }
 .toggle-field > span:last-child strong, .toggle-field > span:last-child small { display: block; }
 .toggle-field > span:last-child strong { font-size: 12px; }
-.toggle-field input { position: absolute; opacity: 0; }
+.toggle-field input { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; opacity: 0; }
 .toggle { width: 34px; height: 19px; flex: 0 0 auto; position: relative; border-radius: 999px; background: #394457; transition: background .15s; }
 .toggle::after { position: absolute; top: 3px; left: 3px; width: 13px; height: 13px; border-radius: 50%; background: white; content: ""; transition: transform .15s; }
 .toggle-field input:checked + .toggle { background: #9c68d9; }
 .toggle-field input:checked + .toggle::after { transform: translateX(15px); }
+.toggle-field input:focus-visible + .toggle { outline: 2px solid #d1aaff; outline-offset: 3px; }
 .dialog-actions { display: flex; align-items: center; gap: 9px; margin-top: 24px; padding-top: 17px; border-top: 1px solid var(--line); }
 .spacer { flex: 1; }
 

@@ -179,6 +179,8 @@ Expired one-time events are removed automatically, including after a restart. Th
 
 Pre-event alerts are enabled by default and use `@here`. Disable the alert for an event if you do not want a reminder; otherwise choose a lead time from 1 to 60 minutes and a mention such as `@here`, `@everyone`, or a role.
 
+If a saved role no longer exists on that server, the alert is sent without a mention and the bot logs a warning. Edit the event and choose an available role or another mention. The same applies if Discord cannot verify the role when the alert is sent.
+
 ## Configuration reference
 
 | Variable | Default | Notes |

@@ -726,6 +726,22 @@ class BossTimers(commands.Cog):
         mention = self._normalize_alert_mention(mention)
         return self._t("alert_message", mention=mention, name=boss_name)
 
+    async def _build_server_alert_message(self, boss_name: str, boss_data: dict, guild: discord.Guild) -> str:
+        mention = self._normalize_alert_mention(boss_data.get('alert_mention'))
+        role_match = re.fullmatch(r'<@&(\d+)>', mention)
+        if role_match:
+            role_id = int(role_match.group(1))
+            try:
+                roles = await guild.fetch_roles()
+            except (discord.HTTPException, aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+                print(f"Could not verify alert role {role_id} in server {guild.id} for {boss_name}: {exc}")
+            else:
+                if any(role.id == role_id for role in roles):
+                    return self._build_alert_message_content(boss_name, boss_data)
+                print(f"Alert role {role_id} is unavailable in server {guild.id}; select a new mention for {boss_name}.")
+            return self._t("alert_message", mention='', name=boss_name).lstrip()
+        return self._build_alert_message_content(boss_name, boss_data)
+
     def _should_alert_now(self, timestamp: int, boss_data: dict | None, now: float | None = None) -> bool:
         if boss_data is None or not boss_data.get('alert_enabled', True):
             return False
@@ -2831,7 +2847,9 @@ class BossTimers(commands.Cog):
                         alert_boss_data['sent_alert'] = True
                         # Persist immediately so a restart before the spawn does not re-alert.
                         self._save_timers()
-                        alert_message_content = self._build_alert_message_content(alert_boss_data['name'], alert_boss_data)
+                        alert_message_content = await self._build_server_alert_message(
+                            alert_boss_data['name'], alert_boss_data, update_channel.guild
+                        )
                         delete_after = self._alert_message_delete_after(alert_timestamp)
                         await update_channel.send(alert_message_content, delete_after=delete_after)
                     except Exception as exc:
