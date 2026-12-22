@@ -19,6 +19,7 @@ const notice = document.getElementById("notice");
 const mentionSelect = document.getElementById("mention-select");
 const mentionValueInput = document.getElementById("mention-value");
 const eventDateInput = document.getElementById("event-date");
+const eventDatePicker = document.getElementById("event-date-picker");
 const eventTimeInput = eventForm.elements.namedItem("time");
 const eventTimeField = document.getElementById("time-field");
 const imageUploadInput = document.getElementById("image-upload");
@@ -447,6 +448,15 @@ function toggleEventType() {
   eventTimeInput.required = !relativeDuration;
 }
 
+function syncDatePicker() {
+  const date = eventDateInput.value.trim();
+  const localDate = date.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})$/);
+  const isoDate = localDate
+    ? `${localDate[3]}-${localDate[2].padStart(2, "0")}-${localDate[1].padStart(2, "0")}`
+    : date;
+  eventDatePicker.value = /^\d{4}-\d{2}-\d{2}$/.test(isoDate) ? isoDate : "";
+}
+
 function openEditor(event = null, duplicate = false) {
   eventForm.reset();
   clearPastedImage();
@@ -457,6 +467,7 @@ function openEditor(event = null, duplicate = false) {
   eventForm.elements.namedItem("is_one_time").checked = Boolean(event && event.is_one_time);
   eventForm.elements.namedItem("schedule").value = event ? (event.schedule || "") : "daily";
   eventForm.elements.namedItem("date").value = event ? (event.date || "") : "";
+  syncDatePicker();
   eventForm.elements.namedItem("time").value = event ? (event.time || "20:00") : "20:00";
   eventForm.elements.namedItem("timezone").value = event ? (event.timezone || "") : "";
   eventForm.elements.namedItem("alert_seconds").value = String(event ? (event.alert_seconds || 300) : 300);
@@ -478,7 +489,14 @@ function openEditor(event = null, duplicate = false) {
 }
 
 eventForm.elements.namedItem("is_one_time").addEventListener("change", toggleEventType);
-eventDateInput.addEventListener("input", toggleEventType);
+eventDateInput.addEventListener("input", () => {
+  syncDatePicker();
+  toggleEventType();
+});
+eventDatePicker.addEventListener("change", () => {
+  eventDateInput.value = eventDatePicker.value;
+  toggleEventType();
+});
 imageUploadInput.addEventListener("change", clearPastedImage);
 imageSelect.addEventListener("change", () => {
   clearPastedImage();

@@ -175,6 +175,8 @@ monthly
 
 Times use 24-hour `HH:MM` format. One-time dates accept `YYYY-MM-DD`, `DD.MM.YYYY`, or `DD/MM/YYYY`, as well as `today` and `tomorrow`. Use the `timezone` option to specify an IANA timezone such as `America/New_York`; otherwise the configured server timezone is used.
 
+In the dashboard, enter a one-time date or select it from the calendar, then use the time picker. You can also enter a duration such as `15h 26min` to calculate the date and time from now.
+
 Expired one-time events are removed automatically, including after a restart. Their temporary images are deleted only if no other event or timer uses them; reused library images are kept.
 
 Pre-event alerts are enabled by default and use `@here`. Disable the alert for an event if you do not want a reminder; otherwise choose a lead time from 1 to 60 minutes and a mention such as `@here`, `@everyone`, or a role.
