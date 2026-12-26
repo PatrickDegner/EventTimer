@@ -555,6 +555,7 @@ def test_admin_update_bot_settings_persists_and_applies_valid_choices(cog):
         "admin_web_user_ids": [700],
         "admin_web_user_names": {"700": "Saved User"},
         "bot_language": "ru",
+        "public_timer_enabled": False,
     }
 
 

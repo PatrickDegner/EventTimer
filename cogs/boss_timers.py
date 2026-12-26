@@ -195,6 +195,18 @@ class BossTimers(commands.Cog):
         self.admin_web_port = int(os.getenv('ADMIN_WEB_PORT', '8080'))
         if not 1 <= self.admin_web_port <= 65535:
             raise ValueError("ADMIN_WEB_PORT must be between 1 and 65535.")
+        public_guild_ids = os.getenv('PUBLIC_TIMER_GUILD_IDS', '').strip()
+        self.public_timer_guild_ids = frozenset(
+            self._parse_settings_id(value, 'PUBLIC_TIMER_GUILD_IDS')
+            for value in public_guild_ids.split(',')
+        ) if public_guild_ids else frozenset()
+        self.public_timer_enabled = guild_id in self.public_timer_guild_ids
+        admin_enabled = bool(
+            self.admin_web_client_id
+            and self.admin_web_client_secret
+            and self.admin_web_redirect_uri
+            and self.admin_web_owner_id
+        )
         self.admin_web = (
             AdminWebServer(
                 self,
@@ -202,14 +214,9 @@ class BossTimers(commands.Cog):
                 self.admin_web_redirect_uri,
                 self.admin_web_host,
                 self.admin_web_port,
+                admin_enabled=admin_enabled,
             )
-            if (
-                guild_id is None
-                and self.admin_web_client_id
-                and self.admin_web_client_secret
-                and self.admin_web_redirect_uri
-                and self.admin_web_owner_id
-            )
+            if guild_id is None and (admin_enabled or self.public_timer_guild_ids)
             else None
         )
         if guild_id is not None:
@@ -270,6 +277,13 @@ class BossTimers(commands.Cog):
         if not isinstance(settings, dict):
             raise ValueError(f"Bot settings in {self.bot_settings_file} must be a JSON object.")
 
+        public_timer_enabled = settings.get(
+            'public_timer_enabled', getattr(self, 'public_timer_enabled', False)
+        )
+        if not isinstance(public_timer_enabled, bool):
+            raise ValueError("public_timer_enabled must be a boolean.")
+        self.public_timer_enabled = public_timer_enabled
+
         language = settings.get('bot_language', self.bot_language)
         if not isinstance(language, str) or language not in BOT_LANGUAGES:
             raise ValueError("bot_language must be one of: de, en, ru.")
@@ -313,6 +327,7 @@ class BossTimers(commands.Cog):
         bot_language: str | None = None,
         admin_web_user_ids: frozenset[int] | None = None,
         admin_web_user_names: dict[int, str] | None = None,
+        public_timer_enabled: bool | None = None,
     ):
         self.bot_settings_file.parent.mkdir(parents=True, exist_ok=True)
         user_ids = (
@@ -335,6 +350,10 @@ class BossTimers(commands.Cog):
                 if user_id in user_names and user_names[user_id].strip()
             },
             'bot_language': bot_language or getattr(self, 'bot_language', DEFAULT_BOT_LANGUAGE),
+            'public_timer_enabled': (
+                getattr(self, 'public_timer_enabled', False)
+                if public_timer_enabled is None else public_timer_enabled
+            ),
         }
         temporary_path = None
         try:
@@ -661,6 +680,18 @@ class BossTimers(commands.Cog):
 
         return content
 
+    def _upcoming_timers(
+        self, now: float | None = None, horizon_seconds: int = 24 * 60 * 60,
+        timers: dict | None = None,
+    ) -> list[tuple[int, dict]]:
+        now_ts = now if now is not None else time.time()
+        source = timers if timers is not None else self.boss_timers
+        return [
+            (timestamp, boss_data)
+            for timestamp, boss_data in sorted(source.items())
+            if now_ts <= timestamp <= now_ts + horizon_seconds
+        ]
+
     def _build_upcoming_events_section(
         self,
         now: float | None = None,
@@ -668,15 +699,7 @@ class BossTimers(commands.Cog):
         max_items: int = 20,
         timers: dict | None = None,
     ) -> str:
-        now_ts = now if now is not None else time.time()
-        cutoff_ts = now_ts + horizon_seconds
-        source = timers if timers is not None else self.boss_timers
-
-        upcoming = [
-            (timestamp, boss_data)
-            for timestamp, boss_data in sorted(source.items())
-            if now_ts <= timestamp <= cutoff_ts
-        ]
+        upcoming = self._upcoming_timers(now, horizon_seconds, timers)
 
         if not upcoming:
             return self._t("upcoming_empty")
@@ -887,6 +910,43 @@ class BossTimers(commands.Cog):
         if context is None or not await context.admin_user_has_access(user_id):
             return None
         return context
+
+    def public_guild_context(self, guild_id: int):
+        context = self._guild_context(guild_id)
+        if context is None or not context.public_timer_enabled:
+            return None
+        return context
+
+    def admin_get_public_timer_settings(self) -> dict:
+        return {'enabled': self.public_timer_enabled}
+
+    def admin_set_public_timer_enabled(self, enabled: bool) -> dict:
+        if not isinstance(enabled, bool):
+            raise ValueError("public_timer_enabled must be a boolean.")
+        self._write_bot_settings(
+            self.boss_command_channel_id,
+            self.allowed_boss_manager_role_ids,
+            public_timer_enabled=enabled,
+        )
+        self.public_timer_enabled = enabled
+        return self.admin_get_public_timer_settings()
+
+    def public_list_timers(self) -> list[dict]:
+        return [
+            {
+                'name': timer.get('name', self._t("upcoming_unknown")),
+                'timestamp': timestamp,
+                'description': timer.get('extra_informations', timer.get('description', '')),
+                'has_image': bool(timer.get('image') and self.admin_resolve_image(timer['image'])),
+            }
+            for timestamp, timer in self._upcoming_timers()
+        ]
+
+    def public_timer_image(self, timestamp: int) -> Path | None:
+        for timer_timestamp, timer in self._upcoming_timers():
+            if timer_timestamp == timestamp and timer.get('image'):
+                return self.admin_resolve_image(timer['image'])
+        return None
 
     async def admin_list_roles(self) -> list[dict[str, str]]:
         guild = await self._admin_get_guild()
