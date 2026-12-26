@@ -145,7 +145,7 @@ Cloudflare Access can be added as an extra sign-in layer, but is not required fo
 
 ### Public timer API
 
-To share timers with another website, select the server in the dashboard, open **Settings**, and enable **Public timer API**. The setting is saved separately for each server and takes effect immediately; disabling it immediately blocks public access. Anyone with dashboard access to that server can change this setting.
+To share timers with another website, select the server in the dashboard, open **Settings**, and enable **Public timer API**. The setting is saved separately for each server, takes effect immediately, and stays enabled until you turn it off. Each request shows currently scheduled timers in the rolling 24-hour window starting at the time of the request. Disabling the setting immediately blocks public access. Anyone with dashboard access to that server can change this setting.
 
 Every timer in an enabled server's next 24 hours, including its description and image if present, is public to **anyone**. Do not enable it for servers whose timers should remain private. The API uses `ADMIN_WEB_HOST` and `ADMIN_WEB_PORT` and should be exposed through an HTTPS reverse proxy or tunnel. If using Cloudflare Access, allow unauthenticated access to the public API paths.
 
