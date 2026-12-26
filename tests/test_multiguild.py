@@ -99,6 +99,24 @@ def test_public_api_configuration_does_not_require_dashboard(manager, boss_modul
         boss_module.BossTimers(manager.bot)
 
 
+def test_public_feed_stays_enabled_and_window_moves_forward(manager, boss_module, monkeypatch):
+    now = 1_700_000_000
+    clock = [now]
+    monkeypatch.setattr(boss_module.time, 'time', lambda: clock[0])
+    alpha = manager._guild_context(101)
+    alpha.admin_set_public_timer_enabled(True)
+    alpha.boss_timers = {
+        now + 3600: {'name': 'First'},
+        now + 90000: {'name': 'Later'},
+    }
+    app = create_admin_app(DirectController(manager), '', '', 'secret', admin_enabled=False)
+    client = app.test_client()
+
+    assert [timer['name'] for timer in client.get('/api/v1/guilds/101/timers').get_json()['timers']] == ['First']
+    clock[0] += 86401
+    assert [timer['name'] for timer in client.get('/api/v1/guilds/101/timers').get_json()['timers']] == ['Later']
+
+
 def test_public_feed_works_through_running_web_server(manager):
     context = manager._guild_context(101)
     context.public_timer_enabled = True
