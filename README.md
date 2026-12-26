@@ -23,6 +23,7 @@ EventTimer helps Discord communities keep track of boss timers, game events, and
 - Skip the next occurrence of a recurring event without deleting its schedule.
 - Configurable alert lead time, mention, and event details.
 - Flask-based admin dashboard for event, channel, and access configuration.
+- Optional public, read-only API for selected servers' upcoming timers.
 - Discord OAuth sign-in with an owner-managed allowlist of Discord user IDs.
 - Discord usernames fetched automatically, with an editable label as a fallback.
 - Event image uploads, clipboard paste, and a reusable image library.
@@ -142,6 +143,32 @@ Use the generated HTTPS URL as the base of `DISCORD_OAUTH_REDIRECT_URI`, followe
 
 Cloudflare Access can be added as an extra sign-in layer, but is not required for EventTimer's Discord OAuth and user-ID allowlist. Do not expose the Flask port directly to the public internet.
 
+### Public timer API
+
+To share timers with another website, select the server in the dashboard, open **Settings**, and enable **Public timer API**. The setting is saved separately for each server and takes effect immediately; disabling it immediately blocks public access. Anyone with dashboard access to that server can change this setting.
+
+Every timer in an enabled server's next 24 hours, including its description and image if present, is public to **anyone**. Do not enable it for servers whose timers should remain private. The API uses `ADMIN_WEB_HOST` and `ADMIN_WEB_PORT` and should be exposed through an HTTPS reverse proxy or tunnel. If using Cloudflare Access, allow unauthenticated access to the public API paths.
+
+Alternatively, `PUBLIC_TIMER_GUILD_IDS` in `.env` supplies comma-separated server IDs enabled by default and lets the API run without dashboard OAuth settings. A saved per-server setting takes precedence over this default, including after a restart. Saving other bot settings also persists the current public API setting for that server.
+
+Request `GET /api/v1/guilds/<server-id>/timers` without authentication. The response is JSON, sorted by start time:
+
+```json
+{
+  "guild_id": "123456789012345678",
+  "timers": [
+    {
+      "name": "Example event",
+      "timestamp": 1800000000,
+      "description": "Meet at the entrance",
+      "image_url": "/api/v1/guilds/123456789012345678/timers/1800000000/image"
+    }
+  ]
+}
+```
+
+`timestamp` is Unix time in seconds (UTC). Resolve `image_url` against the API's base URL; it is `null` when no accessible image exists. Image URLs are valid only while that timer remains in the next 24 hours, and may change if a timer is edited. The feed uses the same currently scheduled timers as the bot's 24-hour message, but returns all of them instead of limiting the list to 20. The response is empty when there are no upcoming timers. Public responses allow cross-origin requests, so browser-based websites can fetch them directly. The bot must be running and connected to the selected server.
+
 ## Using the bot
 
 The bot provides the `/boss` slash-command group:
@@ -197,6 +224,7 @@ If a saved role no longer exists on that server, the alert is sent without a men
 | `ADMIN_WEB_OWNER_ID` | — | Primary dashboard administrator's Discord user ID. |
 | `ADMIN_WEB_HOST` | `127.0.0.1` | Web server bind address. Keep local when using a proxy or tunnel. |
 | `ADMIN_WEB_PORT` | `8080` | Web server port. |
+| `PUBLIC_TIMER_GUILD_IDS` | — | Comma-separated server IDs enabled by default for the public timer API; saved server settings take precedence. |
 
 See [`.env.example`](.env.example) for the environment file template. Never commit `.env`, bot tokens, or OAuth client secrets.
 

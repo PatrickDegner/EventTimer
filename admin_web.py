@@ -38,6 +38,7 @@ def create_admin_app(
     client_id: str,
     redirect_uri: str,
     secret_key: str | None = None,
+    admin_enabled: bool = True,
 ) -> Flask:
     app = Flask(__name__, template_folder="templates", static_folder="static", static_url_path="/assets")
     app.secret_key = secret_key or secrets.token_bytes(32)
@@ -52,6 +53,8 @@ def create_admin_app(
 
     @app.before_request
     def limit_request_body():
+        if not admin_enabled and request.endpoint not in {"public_timers", "public_timer_image"}:
+            abort(404)
         limit = (
             MAX_BACKUP_ARCHIVE_BYTES + 1024 * 1024
             if request.endpoint == "restore_backup"
@@ -71,6 +74,8 @@ def create_admin_app(
             "form-action 'self'; frame-ancestors 'none'"
         )
         response.headers["Cache-Control"] = "no-store"
+        if request.endpoint in {"public_timers", "public_timer_image"}:
+            response.headers["Access-Control-Allow-Origin"] = "*"
         return response
 
     def csrf_token() -> str:
@@ -270,6 +275,32 @@ def create_admin_app(
             event["image_url"] = f"/images?{urlencode({'path': image, 'guild_id': g.guild_cog.admin_web_guild_id})}" if image else None
         return jsonify(events)
 
+    def public_context(guild_id: int):
+        context = controller.dispatch(controller.cog.public_guild_context, guild_id)
+        if context is None:
+            abort(404)
+        return context
+
+    @app.get("/api/v1/guilds/<int:guild_id>/timers")
+    def public_timers(guild_id: int):
+        context = public_context(guild_id)
+        timers = controller.dispatch(context.public_list_timers)
+        for timer in timers:
+            has_image = timer.pop("has_image")
+            timer["image_url"] = (
+                url_for("public_timer_image", guild_id=guild_id, timestamp=timer["timestamp"])
+                if has_image else None
+            )
+        return jsonify({"guild_id": str(guild_id), "timers": timers})
+
+    @app.get("/api/v1/guilds/<int:guild_id>/timers/<int:timestamp>/image")
+    def public_timer_image(guild_id: int, timestamp: int):
+        context = public_context(guild_id)
+        path = controller.dispatch(context.public_timer_image, timestamp)
+        if path is None:
+            abort(404)
+        return send_file(path, conditional=True)
+
     @app.get("/api/images")
     @login_required(json_response=True)
     def list_images():
@@ -306,6 +337,21 @@ def create_admin_app(
     @login_required(json_response=True)
     def get_bot_settings():
         return jsonify(controller.dispatch(g.guild_cog.admin_get_bot_settings))
+
+    @app.route("/api/public-timers", methods=["GET", "PUT"])
+    @login_required(json_response=True)
+    def public_timer_settings():
+        if request.method == "GET":
+            return jsonify(controller.dispatch(g.guild_cog.admin_get_public_timer_settings))
+        invalid = require_csrf()
+        if invalid:
+            return invalid
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
+            return jsonify(error="public_timer_enabled must be a boolean."), 400
+        return jsonify(controller.dispatch(
+            g.guild_cog.admin_set_public_timer_enabled, payload["enabled"]
+        ))
 
     @app.get("/api/access-users")
     @login_required(json_response=True)
@@ -446,12 +492,16 @@ def create_admin_app(
 
 
 class AdminWebServer:
-    def __init__(self, cog, client_id: str, redirect_uri: str, host: str, port: int):
+    def __init__(
+        self, cog, client_id: str, redirect_uri: str, host: str, port: int,
+        admin_enabled: bool = True,
+    ):
         self.cog = cog
         self.client_id = client_id
         self.redirect_uri = redirect_uri
         self.host = host
         self.port = port
+        self.admin_enabled = admin_enabled
         self.loop: asyncio.AbstractEventLoop | None = None
         self.server = None
         self.thread: threading.Thread | None = None
@@ -473,7 +523,9 @@ class AdminWebServer:
         if self.server is not None:
             return
         self.loop = loop
-        app = create_admin_app(self, self.client_id, self.redirect_uri)
+        app = create_admin_app(
+            self, self.client_id, self.redirect_uri, admin_enabled=self.admin_enabled
+        )
         self.server = make_server(self.host, self.port, app, threaded=True)
         self.thread = threading.Thread(
             target=self.server.serve_forever,

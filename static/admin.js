@@ -9,6 +9,9 @@ const botSettingsDialog = document.getElementById("bot-settings-dialog");
 const botCommandChannel = document.getElementById("bot-command-channel");
 const botOutputLanguage = document.getElementById("bot-output-language");
 const managerRoleList = document.getElementById("manager-roles");
+const publicTimerButton = document.getElementById("toggle-public-timers");
+const publicTimerStatus = document.getElementById("public-timer-status");
+const publicTimerError = document.getElementById("public-timer-error");
 const accessUserForm = document.getElementById("access-user-form");
 const accessUserIdInput = document.getElementById("access-user-id");
 const accessUserNameInput = document.getElementById("access-user-name");
@@ -39,6 +42,12 @@ let botSettings = null;
 let accessUsers = [];
 let pastedImage = null;
 let deletingImage = false;
+let publicTimersEnabled = null;
+let publicTimerBusy = false;
+let publicTimerLoadId = 0;
+
+document.getElementById("public-timer-url").textContent =
+  new URL(`/api/v1/guilds/${encodeURIComponent(guildId)}/timers`, window.location.origin).href;
 
 async function api(url, options = {}) {
   const headers = new Headers(options.headers || {});
@@ -313,6 +322,32 @@ function renderBotSettings() {
   }
 }
 
+function renderPublicTimerSettings() {
+  publicTimerButton.disabled = publicTimerBusy || publicTimersEnabled === null;
+  publicTimerButton.textContent = i18n.t(publicTimersEnabled ? "publicTimers.disable" : "publicTimers.enable");
+  publicTimerStatus.textContent = i18n.t(publicTimersEnabled === null
+    ? publicTimerError.hidden ? "publicTimers.loading" : "publicTimers.unavailable"
+    : publicTimersEnabled ? "publicTimers.enabled" : "publicTimers.disabled");
+}
+
+async function loadPublicTimerSettings() {
+  if (publicTimerBusy) return;
+  const loadId = ++publicTimerLoadId;
+  publicTimersEnabled = null;
+  publicTimerError.hidden = true;
+  renderPublicTimerSettings();
+  try {
+    const settings = await api("/api/public-timers");
+    if (loadId !== publicTimerLoadId) return;
+    publicTimersEnabled = settings.enabled;
+  } catch (error) {
+    if (loadId !== publicTimerLoadId) return;
+    publicTimerError.textContent = error.message;
+    publicTimerError.hidden = false;
+  }
+  renderPublicTimerSettings();
+}
+
 function renderAccessUsers() {
   if (!accessUserList) return;
   accessUserList.replaceChildren();
@@ -564,8 +599,32 @@ mentionSelect.addEventListener("change", (event) => {
   mentionValueInput.value = event.target.value || "@here";
 });
 document.getElementById("new-event").addEventListener("click", () => openEditor());
-document.getElementById("open-bot-settings").addEventListener("click", () => botSettingsDialog.showModal());
+document.getElementById("open-bot-settings").addEventListener("click", () => {
+  botSettingsDialog.showModal();
+  loadPublicTimerSettings();
+});
 document.getElementById("close-bot-settings").addEventListener("click", () => botSettingsDialog.close());
+publicTimerButton.addEventListener("click", async () => {
+  const enabled = !publicTimersEnabled;
+  if (enabled && !window.confirm(i18n.t("publicTimers.confirmEnable"))) return;
+  publicTimerBusy = true;
+  publicTimerError.hidden = true;
+  renderPublicTimerSettings();
+  try {
+    const settings = await api("/api/public-timers", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled })
+    });
+    publicTimersEnabled = settings.enabled;
+  } catch (error) {
+    publicTimerError.textContent = error.message;
+    publicTimerError.hidden = false;
+  } finally {
+    publicTimerBusy = false;
+    renderPublicTimerSettings();
+  }
+});
 botSettingsDialog.addEventListener("click", (event) => {
   if (event.target === botSettingsDialog) botSettingsDialog.close();
 });
@@ -658,6 +717,7 @@ window.addEventListener("admin-language-change", () => {
   renderMentionOptions(mentionValueInput.value);
   setMentionValue(mentionValueInput.value);
   renderBotSettings();
+  renderPublicTimerSettings();
 });
 
 botSettingsForm.addEventListener("submit", async (event) => {
